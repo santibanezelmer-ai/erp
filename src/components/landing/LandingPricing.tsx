@@ -6,6 +6,13 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { Check, Sparkles, ShieldCheck, ArrowRight, Zap, HelpCircle } from "lucide-react";
+import { getPlan, formatPrecio } from "@/lib/mercadopago";
+
+// Precios desde la configuración central de planes (la misma que usa el cobro)
+const basico = getPlan("basico").precios;
+const pro = getPlan("pro").precios;
+const ahorroAnual = (p: typeof pro) => p.monthly.amount * 12 - p.yearly.amount;
+const mesEquivalente = (p: typeof pro) => Math.round(p.yearly.amount / 12);
 
 export function LandingPricing() {
   const [ciclo, setCiclo] = useState<"monthly" | "yearly">("yearly");
@@ -137,7 +144,7 @@ export function LandingPricing() {
               </span>
               {ciclo === "yearly" && (
                 <Badge variant="outline" className="text-[10px] text-emerald-600 dark:text-emerald-400 border-emerald-500/30">
-                  Ahorras $7.980 CLP
+                  Ahorras {formatPrecio(ahorroAnual(basico))} CLP
                 </Badge>
               )}
             </div>
@@ -150,7 +157,7 @@ export function LandingPricing() {
               {ciclo === "monthly" ? (
                 <div>
                   <div className="flex items-baseline gap-1">
-                    <span className="text-4xl font-black text-foreground">$3.990</span>
+                    <span className="text-4xl font-black text-foreground">{formatPrecio(basico.monthly.amount)}</span>
                     <span className="text-xs text-muted-foreground">CLP / mes</span>
                   </div>
                   <p className="text-[11px] text-muted-foreground mt-1">Facturación mensual cancelable en cualquier momento</p>
@@ -158,11 +165,11 @@ export function LandingPricing() {
               ) : (
                 <div>
                   <div className="flex items-baseline gap-1">
-                    <span className="text-4xl font-black text-foreground">$39.900</span>
+                    <span className="text-4xl font-black text-foreground">{formatPrecio(basico.yearly.amount)}</span>
                     <span className="text-xs text-muted-foreground">CLP / año</span>
                   </div>
                   <p className="text-[11px] text-emerald-600 dark:text-emerald-400 font-medium mt-1">
-                    Equivalente a solo $3.325 CLP/mes (2 meses gratis)
+                    Equivalente a solo {formatPrecio(mesEquivalente(basico))} CLP/mes (2 meses gratis)
                   </p>
                 </div>
               )}
@@ -232,7 +239,7 @@ export function LandingPricing() {
               {ciclo === "monthly" ? (
                 <div>
                   <div className="flex items-baseline gap-1">
-                    <span className="text-4xl font-black text-foreground">$9.990</span>
+                    <span className="text-4xl font-black text-foreground">{formatPrecio(pro.monthly.amount)}</span>
                     <span className="text-xs text-muted-foreground">CLP / mes</span>
                   </div>
                   <p className="text-[11px] text-muted-foreground mt-1">Acceso ilimitado a todas las herramientas</p>
@@ -240,11 +247,11 @@ export function LandingPricing() {
               ) : (
                 <div>
                   <div className="flex items-baseline gap-1">
-                    <span className="text-4xl font-black text-foreground">$99.900</span>
+                    <span className="text-4xl font-black text-foreground">{formatPrecio(pro.yearly.amount)}</span>
                     <span className="text-xs text-muted-foreground">CLP / año</span>
                   </div>
                   <p className="text-[11px] text-emerald-600 dark:text-emerald-400 font-medium mt-1">
-                    Equivalente a solo $8.325 CLP/mes (Ahorras $19.980 CLP)
+                    Equivalente a solo {formatPrecio(mesEquivalente(pro))} CLP/mes (Ahorras {formatPrecio(ahorroAnual(pro))} CLP)
                   </p>
                 </div>
               )}

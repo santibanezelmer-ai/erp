@@ -6,6 +6,7 @@ import { Logo } from "@/components/Logo";
 import { LandingHeroMockup } from "@/components/landing/LandingHeroMockup";
 import { LandingPricing } from "@/components/landing/LandingPricing";
 import { LandingFaq } from "@/components/landing/LandingFaq";
+import { getPlan, formatPrecio } from "@/lib/mercadopago";
 import {
   ShoppingCart,
   ShieldCheck,
@@ -466,8 +467,8 @@ export default async function HomePage() {
             </div>
             <div className="flex flex-col space-y-1.5">
               <a href="#precios" className="hover:text-foreground transition-colors">Plan Emprendedor (Gratis)</a>
-              <a href="#precios" className="hover:text-foreground transition-colors">Plan Básico ($3.990 CLP)</a>
-              <a href="#precios" className="hover:text-foreground transition-colors">Plan Pro ($9.990 CLP)</a>
+              <a href="#precios" className="hover:text-foreground transition-colors">Plan Básico ({formatPrecio(getPlan("basico").precios.monthly.amount)} CLP)</a>
+              <a href="#precios" className="hover:text-foreground transition-colors">Plan Pro ({formatPrecio(getPlan("pro").precios.monthly.amount)} CLP)</a>
               <a href="#precios" className="hover:text-foreground transition-colors">Planes Anuales (2 meses gratis)</a>
               <Link href="/devoluciones" className="hover:text-foreground transition-colors text-amber-600 dark:text-amber-400 font-medium">
                 Garantía de Satisfacción 7 Días

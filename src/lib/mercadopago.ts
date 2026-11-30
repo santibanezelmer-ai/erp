@@ -52,8 +52,8 @@ export const PLANES: PlanConfig[] = [
       "Soporte prioritario",
     ],
     precios: {
-      monthly: { amount: 9990, frequency: 1, frequency_type: "months" },
-      yearly: { amount: 99900, frequency: 12, frequency_type: "months" },
+      monthly: { amount: 12990, frequency: 1, frequency_type: "months" },
+      yearly: { amount: 129900, frequency: 12, frequency_type: "months" },
     },
   },
 ];

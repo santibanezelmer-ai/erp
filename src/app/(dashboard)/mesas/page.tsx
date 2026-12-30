@@ -27,6 +27,7 @@ import {
   ArrowRight,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { numeroDeMesa, prepararMesas } from "@/lib/mesas";
 import { LiberarMesaDialog } from "@/components/mesas/liberar-mesa-dialog";
 import { useEstaciones, resumenPreparacion, NOMBRE_ESTACION, type ItemPreparacion } from "@/lib/estaciones";
 
@@ -98,7 +99,7 @@ export default function MesasPage() {
       }
       const loadedMesas = mesasRes.data || [];
       const loadedComandas = comandasRes.data || [];
-      setMesas(loadedMesas);
+      setMesas(prepararMesas(loadedMesas));
       setComandasActivas(loadedComandas);
 
       // Cargar productos de comandas abiertas para conocer estados de cocina en tiempo real
@@ -182,7 +183,7 @@ export default function MesasPage() {
       const { error } = await supabase.from("mesas").insert({
         negocio_id: negocio.id,
         area_id: areaIdMesa || null,
-        numero: numeroMesa.trim(),
+        numero: numeroDeMesa(numeroMesa),
         capacidad: Number(capacidadMesa) || 4,
         estado: "libre",
       });

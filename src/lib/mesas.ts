@@ -2,6 +2,17 @@ import type { createClient } from "@/lib/supabase/client";
 
 type Cliente = ReturnType<typeof createClient>;
 
+/** Las pantallas y tickets ya anteponen "Mesa": una guardada como "Mesa 1" se muestra como "1". */
+export const numeroDeMesa = (numero: string) =>
+  numero.trim().replace(/^mesa\b[\s#:.-]*(?=\S)/i, "");
+
+/** Mesas listas para mostrar, en orden natural: 1, 2, 3... 10 (la base las ordena como texto). */
+export function prepararMesas<T extends { numero: string }>(mesas: T[]): T[] {
+  return mesas
+    .map((m) => ({ ...m, numero: numeroDeMesa(m.numero) }))
+    .sort((a, b) => a.numero.localeCompare(b.numero, "es", { numeric: true }));
+}
+
 /** Comanda abierta de una mesa que todavía no se cobra. */
 export interface CuentaPendiente {
   id: string;

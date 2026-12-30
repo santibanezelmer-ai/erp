@@ -45,6 +45,7 @@ export default function DashboardPage() {
           .from("ventas")
           .select("id, total, created_at, pago, sucursal_id")
           .eq("negocio_id", negocio.id)
+          .neq("estado", "anulada")
           .gte("created_at", todayIso);
 
         if (sucursalActiva?.id) {
@@ -62,6 +63,7 @@ export default function DashboardPage() {
           .from("ventas")
           .select("id, total, created_at, pago")
           .eq("negocio_id", negocio.id)
+          .neq("estado", "anulada")
           .order("created_at", { ascending: false })
           .limit(5);
 

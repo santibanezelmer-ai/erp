@@ -25,11 +25,15 @@ import {
   Bell,
   Flame,
   ArrowRight,
+  CalendarDays,
   Pencil,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { numeroDeMesa, prepararMesas } from "@/lib/mesas";
 import { EditorAreasDialog } from "@/components/mesas/editor-areas-dialog";
+import { useReservasHoy } from "@/components/reservas/use-reservas-hoy";
+import { useAccesoPro } from "@/lib/plan";
+import { horaCorta } from "@/lib/reservas";
 import { LiberarMesaDialog } from "@/components/mesas/liberar-mesa-dialog";
 import { useEstaciones, resumenPreparacion, NOMBRE_ESTACION, type ItemPreparacion } from "@/lib/estaciones";
 
@@ -52,6 +56,9 @@ export default function MesasPage() {
   const [comandasActivas, setComandasActivas] = useState<Comanda[]>([]);
   const [comandaItems, setComandaItems] = useState<ItemResumen[]>([]);
   const { ids: idsEstaciones } = useEstaciones(negocio?.id);
+  const accesoPro = useAccesoPro(negocio?.id, negocio?.plan);
+  // Al recargar las mesas (por ejemplo, porque llegó un cliente) también se ponen al día
+  const reservasHoy = useReservasHoy(negocio?.id, accesoPro === "si", mesas);
   const [loading, setLoading] = useState(true);
   const [areaSeleccionada, setAreaSeleccionada] = useState<string>("todas");
 
@@ -348,6 +355,7 @@ export default function MesasPage() {
             const comanda = comandas[0];
             const isOcupada = mesa.estado === "ocupada" || !!comanda;
             const isReservada = mesa.estado === "reservada";
+            const reservasMesa = reservasHoy.filter((r) => r.mesa_id === mesa.id);
 
             const itemsMesa = comandaItems.filter((it) => comandas.some((c) => c.id === it.comanda_id));
             const platosListos = itemsMesa.filter((it) => it.estado === "listo").reduce((acc, it) => acc + (it.qty || 1), 0);
@@ -403,6 +411,21 @@ export default function MesasPage() {
                     <Users className="h-3.5 w-3.5" />
                     <span>{mesa.capacidad} personas</span>
                   </div>
+                  {reservasMesa.length > 0 && (
+                    <Link
+                      href="/reservas"
+                      title={reservasMesa
+                        .map((r) => `${horaCorta(r.hora)} ${r.cliente_nombre} (${r.personas})`)
+                        .join("\n")}
+                      className="flex items-start gap-1.5 p-1.5 rounded-md bg-blue-600/10 text-blue-700 dark:text-blue-300 font-semibold text-[11px] hover:bg-blue-600/20"
+                    >
+                      <CalendarDays className="h-3.5 w-3.5 shrink-0" />
+                      <span className="min-w-0 break-words">
+                        Reserva {horaCorta(reservasMesa[0].hora)} · {reservasMesa[0].cliente_nombre} (
+                        {reservasMesa[0].personas}){reservasMesa.length > 1 && ` · +${reservasMesa.length - 1} más`}
+                      </span>
+                    </Link>
+                  )}
                   {comanda && (
                     <div className="font-bold text-foreground text-sm pt-0.5">
                       {comandas.length > 1 ? `${comandas.length} cuentas` : "Cuenta"}:{" "}

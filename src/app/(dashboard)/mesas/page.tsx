@@ -27,12 +27,13 @@ import {
   ArrowRight,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { useEstaciones, resumenPreparacion, NOMBRE_ESTACION, type ItemPreparacion } from "@/lib/estaciones";
 
 type Area = Database["public"]["Tables"]["areas"]["Row"];
 type Mesa = Database["public"]["Tables"]["mesas"]["Row"];
 type Comanda = Database["public"]["Tables"]["comandas"]["Row"];
 
-interface ItemResumen {
+interface ItemResumen extends ItemPreparacion {
   id: string;
   comanda_id: string;
   estado: string;
@@ -46,6 +47,7 @@ export default function MesasPage() {
   const [mesas, setMesas] = useState<Mesa[]>([]);
   const [comandasActivas, setComandasActivas] = useState<Comanda[]>([]);
   const [comandaItems, setComandaItems] = useState<ItemResumen[]>([]);
+  const { ids: idsEstaciones } = useEstaciones(negocio?.id);
   const [loading, setLoading] = useState(true);
   const [areaSeleccionada, setAreaSeleccionada] = useState<string>("todas");
 
@@ -100,7 +102,7 @@ export default function MesasPage() {
       if (comandaIds.length > 0) {
         const { data: its } = await supabase
           .from("comanda_items")
-          .select("id, comanda_id, estado, qty, nombre")
+          .select("*")
           .in("comanda_id", comandaIds);
         setComandaItems(its || []);
       } else {
@@ -335,6 +337,14 @@ export default function MesasPage() {
             const platosListos = itemsMesa.filter((it) => it.estado === "listo").reduce((acc, it) => acc + (it.qty || 1), 0);
             const platosEnCocina = itemsMesa.filter((it) => it.estado === "pendiente" || it.estado === "preparando").reduce((acc, it) => acc + (it.qty || 1), 0);
             const platosEntregados = itemsMesa.filter((it) => it.estado === "entregado").reduce((acc, it) => acc + (it.qty || 1), 0);
+            // Productos por terminar en cada estación
+            const pendientesPorEstacion = resumenPreparacion(
+              itemsMesa.flatMap((it) => Array.from({ length: it.qty || 1 }, () => it)),
+              idsEstaciones
+            )
+              .estaciones.filter((e) => e.listos < e.total)
+              .map((e) => `${e.total - e.listos} en ${NOMBRE_ESTACION[e.estacion].toLowerCase()}`)
+              .join(" · ");
             const totalItems = itemsMesa.reduce((acc, it) => acc + (it.qty || 1), 0);
             const tienePlatosListos = platosListos > 0;
 
@@ -388,11 +398,14 @@ export default function MesasPage() {
                     <div className="flex items-center gap-1.5 p-1.5 rounded-md bg-emerald-600 text-white font-extrabold text-[11px] shadow-2xs">
                       <Bell className="h-3.5 w-3.5 animate-bounce" />
                       <span>{platosListos} {platosListos === 1 ? "plato listo" : "platos listos"}</span>
+                      {pendientesPorEstacion && (
+                        <span className="ml-auto font-semibold">Faltan {pendientesPorEstacion}</span>
+                      )}
                     </div>
                   ) : platosEnCocina > 0 ? (
                     <div className="flex items-center gap-1.5 p-1 rounded-md bg-amber-500/15 text-amber-700 dark:text-amber-400 font-semibold text-[10px]">
                       <Flame className="h-3 w-3 text-amber-500" />
-                      <span>{platosEnCocina} en cocina</span>
+                      <span>{pendientesPorEstacion || `${platosEnCocina} en cocina`}</span>
                     </div>
                   ) : totalItems > 0 && platosEntregados === totalItems ? (
                     <div className="flex items-center gap-1.5 p-1 rounded-md bg-muted text-muted-foreground font-medium text-[10px]">

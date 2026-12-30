@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useRef, useState } from "react";
 import Link from "next/link";
 import { useTenant } from "@/contexts/tenant-context";
 import { createClient } from "@/lib/supabase/client";
@@ -35,11 +35,14 @@ import { useReservasHoy } from "@/components/reservas/use-reservas-hoy";
 import { useAccesoPro } from "@/lib/plan";
 import { horaCorta } from "@/lib/reservas";
 import { LiberarMesaDialog } from "@/components/mesas/liberar-mesa-dialog";
+import { useTiempoReal } from "@/lib/tiempo-real";
 import { useEstaciones, resumenPreparacion, NOMBRE_ESTACION, type ItemPreparacion } from "@/lib/estaciones";
 
 type Area = Database["public"]["Tables"]["areas"]["Row"];
 type Mesa = Database["public"]["Tables"]["mesas"]["Row"];
 type Comanda = Database["public"]["Tables"]["comandas"]["Row"];
+
+const TABLAS_EN_VIVO = ["comanda_items", "comandas", "mesas"] as const;
 
 interface ItemResumen extends ItemPreparacion {
   id: string;
@@ -78,109 +81,71 @@ export default function MesasPage() {
   const [guardandoArea, setGuardandoArea] = useState(false);
   const [editorAreasOpen, setEditorAreasOpen] = useState(false);
 
-  const fetchData = async () => {
+  const turnoRef = useRef(0);
+
+  const cargarMesas = async () => {
     if (!negocio?.id) return;
-    setLoading(true);
+    const turno = ++turnoRef.current;
     const supabase = createClient();
 
+    const [areasRes, mesasRes, comandasRes] = await Promise.all([
+      supabase
+        .from("areas")
+        .select("*")
+        .eq("negocio_id", negocio.id)
+        .order("created_at", { ascending: true }),
+      supabase
+        .from("mesas")
+        .select("*")
+        .eq("negocio_id", negocio.id)
+        .order("numero", { ascending: true }),
+      supabase
+        .from("comandas")
+        .select("*")
+        .eq("negocio_id", negocio.id)
+        .eq("estado", "abierta"),
+    ]);
+
+    const errorCarga = areasRes.error || mesasRes.error || comandasRes.error;
+    if (errorCarga) throw errorCarga;
+
+    const loadedAreas = areasRes.data || [];
+    const loadedMesas = mesasRes.data || [];
+    const loadedComandas = comandasRes.data || [];
+
+    // Productos de comandas abiertas para conocer estados de cocina en tiempo real
+    const comandaIds = loadedComandas.map((c) => c.id);
+    let items: ItemResumen[] = [];
+    if (comandaIds.length > 0) {
+      const { data: its, error } = await supabase
+        .from("comanda_items")
+        .select("*")
+        .in("comanda_id", comandaIds);
+      if (error) throw error;
+      items = its;
+    }
+    // Una respuesta atrasada no debe pisar a una más nueva
+    if (turno !== turnoRef.current) return;
+
+    setAreas(loadedAreas);
+    if (loadedAreas.length > 0 && !areaIdMesa) {
+      setAreaIdMesa(loadedAreas[0].id);
+    }
+    setMesas(prepararMesas(loadedMesas));
+    setComandasActivas(loadedComandas);
+    setComandaItems(items);
+    setLoading(false);
+  };
+
+  const fetchData = async () => {
     try {
-      const [areasRes, mesasRes, comandasRes] = await Promise.all([
-        supabase
-          .from("areas")
-          .select("*")
-          .eq("negocio_id", negocio.id)
-          .order("created_at", { ascending: true }),
-        supabase
-          .from("mesas")
-          .select("*")
-          .eq("negocio_id", negocio.id)
-          .order("numero", { ascending: true }),
-        supabase
-          .from("comandas")
-          .select("*")
-          .eq("negocio_id", negocio.id)
-          .eq("estado", "abierta"),
-      ]);
-
-      const loadedAreas = areasRes.data || [];
-      setAreas(loadedAreas);
-      if (loadedAreas.length > 0 && !areaIdMesa) {
-        setAreaIdMesa(loadedAreas[0].id);
-      }
-      const loadedMesas = mesasRes.data || [];
-      const loadedComandas = comandasRes.data || [];
-      setMesas(prepararMesas(loadedMesas));
-      setComandasActivas(loadedComandas);
-
-      // Cargar productos de comandas abiertas para conocer estados de cocina en tiempo real
-      const comandaIds = loadedComandas.map((c) => c.id);
-      if (comandaIds.length > 0) {
-        const { data: its } = await supabase
-          .from("comanda_items")
-          .select("*")
-          .in("comanda_id", comandaIds);
-        setComandaItems(its || []);
-      } else {
-        setComandaItems([]);
-      }
+      await cargarMesas();
     } catch (err: any) {
       toast.error(err.message || "Error al cargar las mesas");
-    } finally {
-      setLoading(false);
     }
   };
 
-  useEffect(() => {
-    fetchData();
-
-    if (!negocio?.id) return;
-    const supabase = createClient();
-
-    // Sincronización Realtime para cambios de mesas, comandas y productos de cocina
-    const channel = supabase
-      .channel(`mesas-salon-live-${negocio.id}`)
-      .on(
-        "postgres_changes",
-        {
-          event: "*",
-          schema: "public",
-          table: "comanda_items",
-          filter: `negocio_id=eq.${negocio.id}`,
-        },
-        () => {
-          fetchData();
-        }
-      )
-      .on(
-        "postgres_changes",
-        {
-          event: "*",
-          schema: "public",
-          table: "comandas",
-          filter: `negocio_id=eq.${negocio.id}`,
-        },
-        () => {
-          fetchData();
-        }
-      )
-      .on(
-        "postgres_changes",
-        {
-          event: "*",
-          schema: "public",
-          table: "mesas",
-          filter: `negocio_id=eq.${negocio.id}`,
-        },
-        () => {
-          fetchData();
-        }
-      )
-      .subscribe();
-
-    return () => {
-      supabase.removeChannel(channel);
-    };
-  }, [negocio?.id]);
+  const enLinea = useTiempoReal({ negocioId: negocio?.id, tablas: TABLAS_EN_VIVO, recargar: cargarMesas });
 
   const crearMesa = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -295,6 +260,12 @@ export default function MesasPage() {
           </Button>
         </div>
       </div>
+
+      {!enLinea && (
+        <p role="alert" className="rounded-lg bg-destructive px-3 py-2 text-sm font-bold text-destructive-foreground">
+          Sin conexión: las mesas pueden no estar al día. Reintentando...
+        </p>
+      )}
 
       {/* Selector de Áreas */}
       <div className="flex items-center gap-2 overflow-x-auto pb-1">

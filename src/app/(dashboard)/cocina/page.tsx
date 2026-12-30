@@ -30,6 +30,7 @@ import {
   type Estacion,
   type IdsEstaciones,
 } from "@/lib/estaciones";
+import { useTiempoReal } from "@/lib/tiempo-real";
 import { AvancePreparacion } from "@/components/comandas/avance-preparacion";
 import { PantallaCompleta } from "@/components/cocina/pantalla-completa";
 
@@ -42,6 +43,7 @@ interface ItemConMesa extends ComandaItem {
 }
 
 const ICONO_ESTACION = { cocina: ChefHat, bar: Martini } as const;
+const TABLAS_EN_VIVO = ["comanda_items", "comandas"] as const;
 const CLAVE_ESTACION = "operix:kds-estacion";
 
 const numeroComanda = (id: string) => id.slice(0, 6).toUpperCase();
@@ -83,59 +85,76 @@ export default function CocinaPage() {
   };
   const [actualizandoItemId, setActualizandoItemId] = useState<string | null>(null);
 
-  const fetchCocina = async () => {
+  // Pedidos ya vistos: lo que aparezca después se avisa con la campana
+  const vistosRef = useRef<Set<string> | null>(null);
+  const turnoRef = useRef(0);
+
+  const cargarPedidos = async () => {
     if (!negocio?.id) return;
-    setLoading(true);
+    const turno = ++turnoRef.current;
     const supabase = createClient();
 
-    try {
-      // 1. Obtener comandas abiertas
-      const { data: coms } = await supabase
+    const [comRes, mesasRes] = await Promise.all([
+      supabase
         .from("comandas")
         .select("id, mesa_id, notas")
         .eq("negocio_id", negocio.id)
-        .eq("estado", "abierta");
+        .eq("estado", "abierta"),
+      supabase.from("mesas").select("id, numero").eq("negocio_id", negocio.id),
+    ]);
+    if (comRes.error) throw comRes.error;
+    if (mesasRes.error) throw mesasRes.error;
 
-      const comIds = (coms || []).map((c) => c.id);
-
-      if (comIds.length === 0) {
-        setItems([]);
-        setLoading(false);
-        return;
-      }
-
-      // 2. Obtener items pendientes o en preparación
-      const { data: its, error } = await supabase
+    const comandas = new Map(comRes.data.map((c) => [c.id, c]));
+    let its: ComandaItem[] = [];
+    if (comandas.size > 0) {
+      const { data, error } = await supabase
         .from("comanda_items")
         .select("*")
-        .in("comanda_id", comIds)
+        .in("comanda_id", [...comandas.keys()])
         .eq("requiere_preparacion", true)
         .order("created_at", { ascending: true });
-
       if (error) throw error;
+      its = data;
+    }
+    // Una respuesta atrasada no debe pisar a una más nueva
+    if (turno !== turnoRef.current) return;
 
-      // 3. Mesas map
-      const { data: mesasData } = await supabase
-        .from("mesas")
-        .select("id, numero")
-        .eq("negocio_id", negocio.id);
+    const mesaMap = new Map(mesasRes.data.map((m) => [m.id, numeroDeMesa(m.numero)]));
+    setItems(
+      its.map((item) => {
+        const comanda = comandas.get(item.comanda_id);
+        return {
+          ...item,
+          mesa_numero: (comanda?.mesa_id ? mesaMap.get(comanda.mesa_id) : "Para Llevar") || "Mesa",
+          comanda_notas: comanda?.notas,
+        };
+      })
+    );
+    setLoading(false);
 
-      const mesaMap = new Map((mesasData || []).map((m) => [m.id, numeroDeMesa(m.numero)]));
-      const comandaMesaMap = new Map((coms || []).map((c) => [c.id, c.mesa_id ? mesaMap.get(c.mesa_id) : "Para Llevar"]));
+    // Solo avisa la estación que debe prepararlo, y una vez aunque lleguen varios productos
+    const vistos = vistosRef.current;
+    vistosRef.current = new Set(its.map((i) => i.id));
+    const nuevos = vistos
+      ? its.filter(
+          (i) =>
+            !vistos.has(i.id) &&
+            i.estado === "pendiente" &&
+            estacionDe(i.estacion_id, idsRef.current) === estacionRef.current
+        ).length
+      : 0;
+    if (nuevos > 0) {
+      reproducirCampanaCocina();
+      toast.info(`🛎️ ¡Nuevo pedido para ${NOMBRE_ESTACION[estacionRef.current]}!`);
+    }
+  };
 
-      const comandaNotasMap = new Map((coms || []).map((c) => [c.id, c.notas]));
-
-      const itemsDecorados: ItemConMesa[] = (its || []).map((item) => ({
-        ...item,
-        mesa_numero: comandaMesaMap.get(item.comanda_id) || "Mesa",
-        comanda_notas: comandaNotasMap.get(item.comanda_id),
-      }));
-
-      setItems(itemsDecorados);
+  const fetchCocina = async () => {
+    try {
+      await cargarPedidos();
     } catch (err: any) {
       toast.error(err.message || "Error al cargar pedidos de cocina");
-    } finally {
-      setLoading(false);
     }
   };
 
@@ -175,55 +194,11 @@ export default function CocinaPage() {
     }
   };
 
-  useEffect(() => {
-    if (!negocio?.id) return;
-    fetchCocina();
-
-    // Supabase Realtime subscription para pedidos de cocina con filtro estricto por negocio
-    const supabase = createClient();
-    const channel = supabase
-      .channel(`cocina-kds-live-${negocio.id}`)
-      .on(
-        "postgres_changes",
-        {
-          event: "*",
-          schema: "public",
-          table: "comanda_items",
-          filter: `negocio_id=eq.${negocio.id}`,
-        },
-        (payload) => {
-          // Solo avisa la estación que debe prepararlo
-          if (payload.eventType === "INSERT") {
-            const nuevo = payload.new as ComandaItem;
-            if (
-              nuevo.requiere_preparacion !== false &&
-              estacionDe(nuevo.estacion_id, idsRef.current) === estacionRef.current
-            ) {
-              reproducirCampanaCocina();
-              toast.info(`🛎️ ¡Nuevo pedido para ${NOMBRE_ESTACION[estacionRef.current]}!`);
-            }
-          }
-          fetchCocina();
-        }
-      )
-      .on(
-        "postgres_changes",
-        {
-          event: "*",
-          schema: "public",
-          table: "comandas",
-          filter: `negocio_id=eq.${negocio.id}`,
-        },
-        () => {
-          fetchCocina();
-        }
-      )
-      .subscribe();
-
-    return () => {
-      supabase.removeChannel(channel);
-    };
-  }, [negocio?.id]);
+  const enLinea = useTiempoReal({
+    negocioId: negocio?.id,
+    tablas: TABLAS_EN_VIVO,
+    recargar: cargarPedidos,
+  });
 
   const cambiarEstadoItem = async (
     id: string,
@@ -370,6 +345,7 @@ export default function CocinaPage() {
           todos={items}
           ids={idsEstaciones}
           aviso={avisoAmpliada}
+          enLinea={enLinea}
           actualizandoId={actualizandoItemId}
           onCambiar={cambiarEstadoItem}
           onActualizar={fetchCocina}
@@ -411,6 +387,12 @@ export default function CocinaPage() {
           </Button>
         </div>
       </div>
+
+      {!enLinea && (
+        <p role="alert" className="rounded-lg bg-destructive px-3 py-2 text-sm font-bold text-destructive-foreground">
+          Sin conexión: puede haber pedidos nuevos que no se ven aquí. Reintentando...
+        </p>
+      )}
 
       {/* Selector de estación */}
       <div role="group" aria-label="Estación" className="grid grid-cols-2 gap-2 sm:max-w-md">

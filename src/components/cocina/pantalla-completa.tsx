@@ -35,6 +35,7 @@ interface Props {
   todos: PedidoKds[];
   ids: IdsEstaciones | null;
   aviso: string | null;
+  enLinea: boolean;
   actualizandoId: string | null;
   onCambiar: (id: string, nuevo: string, anterior: string) => void;
   onActualizar: () => void;
@@ -104,16 +105,17 @@ export function PantallaCompleta({
   todos,
   ids,
   aviso,
+  enLinea,
   actualizandoId,
   onCambiar,
   onActualizar,
   onSalir,
 }: Props) {
   const tableroRef = useRef<HTMLDivElement>(null);
-  const accionesRef = useRef({ onSalir, onActualizar });
+  const salirRef = useRef(onSalir);
 
   useEffect(() => {
-    accionesRef.current = { onSalir, onActualizar };
+    salirRef.current = onSalir;
   });
 
   // Tras cada cambio de pedidos, antes de pintar
@@ -124,17 +126,14 @@ export function PantallaCompleta({
   useEffect(() => {
     const alRedimensionar = () => tableroRef.current && ajustar(tableroRef.current);
     const alCambiarPantalla = () => {
-      if (!document.fullscreenElement) accionesRef.current.onSalir();
+      if (!document.fullscreenElement) salirRef.current();
     };
     const alTeclear = (e: KeyboardEvent) => {
-      if (e.key === "Escape") accionesRef.current.onSalir();
+      if (e.key === "Escape") salirRef.current();
     };
     window.addEventListener("resize", alRedimensionar);
     document.addEventListener("fullscreenchange", alCambiarPantalla);
     document.addEventListener("keydown", alTeclear);
-
-    // La pantalla queda sola en la cocina: se pone al día aunque se corte la conexión en vivo
-    const refresco = setInterval(() => accionesRef.current.onActualizar(), 60_000);
 
     // Evita que el equipo se apague mientras muestra pedidos (donde el navegador lo permite)
     let bloqueo: WakeLockSentinel | undefined;
@@ -155,7 +154,6 @@ export function PantallaCompleta({
 
     return () => {
       vigente = false;
-      clearInterval(refresco);
       window.removeEventListener("resize", alRedimensionar);
       document.removeEventListener("fullscreenchange", alCambiarPantalla);
       document.removeEventListener("keydown", alTeclear);
@@ -247,6 +245,12 @@ export function PantallaCompleta({
           Salir
         </button>
       </div>
+
+      {!enLinea && (
+        <p role="alert" className="shrink-0 bg-destructive px-3 py-1.5 text-center font-bold text-destructive-foreground">
+          Sin conexión: puede haber pedidos nuevos que no se ven aquí. Reintentando...
+        </p>
+      )}
 
       {aviso ? (
         <div className="flex-1 flex items-center justify-center p-6 text-center text-2xl font-bold text-muted-foreground">

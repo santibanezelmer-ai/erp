@@ -87,6 +87,7 @@ export default function CajaPage() {
           .from("ventas")
           .select("total, pago")
           .eq("negocio_id", negocio.id)
+          .neq("estado", "anulada")
           .gte("created_at", activa.abierta_at);
 
         if (sucursalActiva?.id) {

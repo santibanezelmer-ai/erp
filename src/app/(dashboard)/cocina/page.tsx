@@ -139,7 +139,11 @@ export default function CocinaPage() {
           filter: `negocio_id=eq.${negocio.id}`,
         },
         (payload) => {
-          if (payload.eventType === "INSERT") {
+          // Lo que no pasa por cocina (bebidas, etc.) no debe avisar aquí
+          if (
+            payload.eventType === "INSERT" &&
+            (payload.new as ComandaItem).requiere_preparacion !== false
+          ) {
             reproducirCampanaCocina();
             toast.info("🛎️ ¡Nuevo pedido marchado a cocina!");
           }

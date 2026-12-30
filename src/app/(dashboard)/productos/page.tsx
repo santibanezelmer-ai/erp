@@ -128,6 +128,7 @@ export default function ProductosPage() {
   const [sinControlStock, setSinControlStock] = useState(false);
   // Solo restaurantes: si el producto pasa por cocina al marchar la comanda
   const [requierePreparacion, setRequierePreparacion] = useState(true);
+  const [guardandoCocinaMasiva, setGuardandoCocinaMasiva] = useState(false);
   const [activo, setActivo] = useState(true);
 
   // Modal Ajuste Rápido
@@ -281,6 +282,49 @@ export default function ProductosPage() {
       toast.error(err.message || "Error al asignar categoría en lote");
     } finally {
       setGuardandoCatMasiva(false);
+    }
+  };
+
+  // Restaurantes: definir en lote si los productos seleccionados pasan por cocina
+  const aplicarCocinaMasiva = async (requiere: boolean) => {
+    if (!negocio?.id || selectedIds.size === 0) return;
+    const idsArray = Array.from(selectedIds);
+    const supabase = createClient();
+    setGuardandoCocinaMasiva(true);
+    try {
+      const actualizados = new Set<string>();
+      for (let i = 0; i < idsArray.length; i += 100) {
+        const { data, error } = await supabase
+          .from("productos")
+          .update({ requiere_preparacion: requiere })
+          .eq("negocio_id", negocio.id)
+          .in("id", idsArray.slice(i, i + 100))
+          .select("id");
+        if (error) throw error;
+        (data || []).forEach((p) => actualizados.add(p.id));
+      }
+
+      setProductos((prev) =>
+        prev.map((p) => (actualizados.has(p.id) ? { ...p, requiere_preparacion: requiere } : p))
+      );
+
+      if (actualizados.size < idsArray.length) {
+        toast.warning(
+          `Se actualizaron ${actualizados.size} de ${idsArray.length} productos. Revisa tus permisos.`
+        );
+        return;
+      }
+      toast.success(
+        requiere
+          ? `${actualizados.size} producto(s) ahora pasan por cocina`
+          : `${actualizados.size} producto(s) ya no pasan por cocina`
+      );
+      setSelectedIds(new Set());
+    } catch (err: any) {
+      toast.error(err.message || "Error al actualizar los productos");
+      fetchProductos();
+    } finally {
+      setGuardandoCocinaMasiva(false);
     }
   };
 
@@ -811,7 +855,29 @@ export default function ProductosPage() {
             </button>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            {esRestaurante && (
+              <>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => aplicarCocinaMasiva(true)}
+                  disabled={guardandoCocinaMasiva}
+                  className="text-xs font-semibold h-8"
+                >
+                  Pasan por cocina
+                </Button>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => aplicarCocinaMasiva(false)}
+                  disabled={guardandoCocinaMasiva}
+                  className="text-xs font-semibold h-8"
+                >
+                  No pasan por cocina
+                </Button>
+              </>
+            )}
             <Button
               size="sm"
               onClick={() => {

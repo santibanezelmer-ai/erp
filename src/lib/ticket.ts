@@ -66,10 +66,34 @@ export interface TicketData {
   cdgSIISucur?: number | string | null;
 }
 
+export type AnchoTicket = 58 | 80;
+
+const CLAVE_ANCHO_TICKET = "operix:ancho-ticket";
+
+/** Último ancho elegido en este equipo (cada caja tiene su impresora). */
+function anchoRecordado(): AnchoTicket {
+  try {
+    return localStorage.getItem(CLAVE_ANCHO_TICKET) === "58" ? 58 : 80;
+  } catch {
+    return 80;
+  }
+}
+
+function recordarAncho(ancho: AnchoTicket) {
+  try {
+    localStorage.setItem(CLAVE_ANCHO_TICKET, String(ancho));
+  } catch {}
+}
+
 /**
+ * Sin ancho explícito se usa el último elegido en este equipo.
+ *
  * Imprime un ticket térmico estándar de 58mm / 80mm directamente a la impresora de punto de venta
  */
-export function imprimirTicketTermico(data: TicketData, anchoMm: 58 | 80 = 80) {
+export function imprimirTicketTermico(data: TicketData, anchoElegido?: AnchoTicket) {
+  const anchoMm = anchoElegido ?? anchoRecordado();
+  if (anchoElegido) recordarAncho(anchoElegido);
+
   const fechaStr = (data.fecha ? new Date(data.fecha) : new Date()).toLocaleString("es-CL", {
     day: "2-digit",
     month: "2-digit",

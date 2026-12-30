@@ -35,7 +35,7 @@ import {
   CheckCheck,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { imprimirTicketTermico } from "@/lib/ticket";
+import { imprimirTicketTermico, type AnchoTicket } from "@/lib/ticket";
 
 type Mesa = Database["public"]["Tables"]["mesas"]["Row"];
 type Producto = Database["public"]["Tables"]["productos"]["Row"];
@@ -363,6 +363,13 @@ export default function ComandasPage() {
     });
   };
 
+  // Cambia el destino solo en este pedido; el producto conserva su configuración
+  const alternarCocinaDraft = (index: number) => {
+    setDraftItems((prev) =>
+      prev.map((i, n) => (n === index ? { ...i, requiere_preparacion: !i.requiere_preparacion } : i))
+    );
+  };
+
   const abrirModalNota = (item: ItemDraft) => {
     setItemNotaModal(item);
     setNotaTexto(item.notas || "");
@@ -654,7 +661,7 @@ export default function ComandasPage() {
   };
 
   // Imprimir Pre-cuenta para el cliente
-  const imprimirPrecuenta = () => {
+  const imprimirPrecuenta = (ancho: AnchoTicket) => {
     if (!comandaActiva && draftItems.length === 0) return;
     const todos = [
       ...itemsEnviados.map((i) => ({
@@ -688,7 +695,7 @@ export default function ComandasPage() {
         metodoPago: "Pendiente de pago",
         mensajePie: "PRE-CUENTA DE SERVICIO • Propina del 10% voluntaria sugerida",
       },
-      80
+      ancho
     );
   };
 
@@ -847,17 +854,27 @@ export default function ComandasPage() {
             </p>
           </div>
 
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={imprimirPrecuenta}
-            disabled={itemsEnviados.length === 0 && draftItems.length === 0}
-            className="h-7 text-xs gap-1"
-            title="Imprimir pre-cuenta para mesa"
-          >
-            <Printer className="h-3.5 w-3.5" />
-            Pre-cuenta
-          </Button>
+          <div className="shrink-0 space-y-1">
+            <span className="flex items-center justify-end gap-1 text-[11px] font-semibold text-muted-foreground">
+              <Printer className="h-3.5 w-3.5" />
+              Pre-cuenta
+            </span>
+            <div className="flex gap-1">
+              {([58, 80] as const).map((ancho) => (
+                <Button
+                  key={ancho}
+                  variant="outline"
+                  size="sm"
+                  onClick={() => imprimirPrecuenta(ancho)}
+                  disabled={itemsEnviados.length === 0 && draftItems.length === 0}
+                  className="h-8 px-2.5 text-xs"
+                  title={`Imprimir pre-cuenta en papel de ${ancho}mm`}
+                >
+                  {ancho}mm
+                </Button>
+              ))}
+            </div>
+          </div>
         </div>
 
         {/* Lista de Ítems */}
@@ -989,12 +1006,20 @@ export default function ComandasPage() {
                         <div className="flex-1 pr-2">
                           <div className="font-bold text-foreground">
                             {nombreItem(d.producto, d.variante)}
-                            {!d.requiere_preparacion && (
-                              <span className="ml-1.5 align-middle text-[9px] font-semibold text-sky-700 dark:text-sky-400 bg-sky-500/10 px-1 py-0.5 rounded">
-                                Directo
-                              </span>
-                            )}
                           </div>
+                          <button
+                            type="button"
+                            onClick={() => alternarCocinaDraft(idx)}
+                            title="Toca para cambiar si este producto pasa por cocina"
+                            className={cn(
+                              "my-1 h-7 px-2 rounded-md border text-[11px] font-semibold",
+                              d.requiere_preparacion
+                                ? "border-orange-500/40 bg-orange-500/10 text-orange-700 dark:text-orange-400"
+                                : "border-sky-500/40 bg-sky-500/10 text-sky-700 dark:text-sky-400"
+                            )}
+                          >
+                            {d.requiere_preparacion ? "A cocina" : "Directo, sin cocina"}
+                          </button>
                           {d.notas ? (
                             <button
                               onClick={() => abrirModalNota(d)}

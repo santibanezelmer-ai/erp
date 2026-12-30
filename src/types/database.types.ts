@@ -1275,6 +1275,7 @@ export type Database = {
       estaciones_cocina: {
         Row: {
           activa: boolean
+          codigo: string | null
           color: string
           created_at: string
           id: string
@@ -1286,6 +1287,7 @@ export type Database = {
         }
         Insert: {
           activa?: boolean
+          codigo?: string | null
           color?: string
           created_at?: string
           id?: string
@@ -1297,6 +1299,7 @@ export type Database = {
         }
         Update: {
           activa?: boolean
+          codigo?: string | null
           color?: string
           created_at?: string
           id?: string
@@ -3749,6 +3752,10 @@ export type Database = {
         Returns: undefined
       }
       kds_snapshot: { Args: { _slug: string; _token: string }; Returns: Json }
+      obtener_estaciones_kds: {
+        Args: never
+        Returns: { codigo: string; id: string }[]
+      }
       move_to_dlq: {
         Args: {
           dlq_name: string

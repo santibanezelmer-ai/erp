@@ -37,7 +37,17 @@ import {
   CheckCheck,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
+import {
+  useEstaciones,
+  estacionDe,
+  destinoDeProducto,
+  resumenPreparacion,
+  NOMBRE_ESTACION,
+  type Destino,
+  type IdsEstaciones,
+} from "@/lib/estaciones";
 import { cuentasDeMesa, liberarMesa, mantenerOcupadaTrasCobro } from "@/lib/mesas";
+import { AvancePreparacion } from "@/components/comandas/avance-preparacion";
 import { imprimirTicketTermico, type AnchoTicket, type TicketData } from "@/lib/ticket";
 
 type Mesa = Database["public"]["Tables"]["mesas"]["Row"];
@@ -52,7 +62,8 @@ interface ItemDraft {
   qty: number;
   precio: number;
   notas: string;
-  requiere_preparacion: boolean;
+  /** Elegido a mano para este pedido; null = el área que define el catálogo */
+  destino: Destino | null;
 }
 
 export default function ComandasPage() {
@@ -63,6 +74,11 @@ export default function ComandasPage() {
   // Producto con variantes esperando que se elija una
   const [elegirVarianteProd, setElegirVarianteProd] = useState<Producto | null>(null);
   const [loading, setLoading] = useState(true);
+  const { ids: idsEstaciones } = useEstaciones(negocio?.id);
+  const idsEstacionesRef = useRef<IdsEstaciones | null>(null);
+  useEffect(() => {
+    idsEstacionesRef.current = idsEstaciones;
+  }, [idsEstaciones]);
 
   // Selección actual
   const [tipoPedido, setTipoPedido] = useState<"mesa" | "llevar">("mesa");
@@ -244,8 +260,8 @@ export default function ComandasPage() {
                 const mesaTxt =
                   activeCom && updated.comanda_id === activeCom.id
                     ? `Mesa #${mesaSeleccionadaRef.current?.numero || "activa"}`
-                    : "Pedido de cocina";
-                toast.success(`🛎️ ¡Plato listo!: ${updated.nombre}`, {
+                    : `Pedido de ${NOMBRE_ESTACION[estacionDe(updated.estacion_id, idsEstacionesRef.current)]}`;
+                toast.success(`🛎️ ¡Listo!: ${updated.nombre}`, {
                   description: `${mesaTxt} está listo para ser servido`,
                   duration: 6000,
                 });
@@ -417,8 +433,7 @@ export default function ComandasPage() {
           qty: 1,
           precio: precioDe(prod, variante),
           notas: "",
-          // Según el producto: sin preparación no pasa por cocina
-          requiere_preparacion: prod.requiere_preparacion ?? true,
+          destino: null,
         },
       ];
     });
@@ -437,11 +452,16 @@ export default function ComandasPage() {
   };
 
   // Cambia el destino solo en este pedido; el producto conserva su configuración
-  const alternarCocinaDraft = (index: number) => {
-    setDraftItems((prev) =>
-      prev.map((i, n) => (n === index ? { ...i, requiere_preparacion: !i.requiere_preparacion } : i))
-    );
+  const cambiarDestinoDraft = (index: number, destino: Destino) => {
+    setDraftItems((prev) => prev.map((i, n) => (n === index ? { ...i, destino } : i)));
   };
+
+  const destinoDe = (d: ItemDraft): Destino =>
+    d.destino ?? destinoDeProducto(d.producto, idsEstaciones);
+
+  const destinosDisponibles: Destino[] = idsEstaciones
+    ? ["cocina", "bar", "directo"]
+    : ["cocina", "directo"];
 
   const abrirModalNota = (item: ItemDraft) => {
     setItemNotaModal(item);
@@ -506,20 +526,25 @@ export default function ComandasPage() {
       }
 
       // Insertar comanda_items
-      const nuevosItemsPayload = draftItems.map((d) => ({
-        comanda_id: comId!,
-        negocio_id: negocio.id,
-        producto_id: d.producto.id,
-        // variante_id sólo se envía cuando hay variante elegida
-        ...(d.variante ? { variante_id: d.variante.id } : {}),
-        nombre: nombreItem(d.producto, d.variante),
-        qty: d.qty,
-        precio: d.precio,
-        notas: d.notas || null,
-        requiere_preparacion: d.requiere_preparacion,
-        // Lo que no requiere preparación no va a cocina: queda listo para servir
-        estado: d.requiere_preparacion ? "pendiente" : "listo",
-      }));
+      const nuevosItemsPayload = draftItems.map((d) => {
+        const destino = destinoDe(d);
+        return {
+          comanda_id: comId!,
+          negocio_id: negocio.id,
+          producto_id: d.producto.id,
+          // variante_id sólo se envía cuando hay variante elegida
+          ...(d.variante ? { variante_id: d.variante.id } : {}),
+          nombre: nombreItem(d.producto, d.variante),
+          qty: d.qty,
+          precio: d.precio,
+          notas: d.notas || null,
+          // Sin ids (red o migración pendiente) la base asigna el área según el catálogo
+          ...(destino !== "directo" && idsEstaciones ? { estacion_id: idsEstaciones[destino] } : {}),
+          requiere_preparacion: destino !== "directo",
+          // Lo que no requiere preparación no pasa por estaciones: queda listo para servir
+          estado: destino === "directo" ? "listo" : "pendiente",
+        };
+      });
 
       let { data: insertedItems, error: itemsErr } = await supabase
         .from("comanda_items")
@@ -563,15 +588,17 @@ export default function ComandasPage() {
 
       setItemsEnviados(itemsTotales);
       setDraftItems([]);
-      const aCocina = draftItems.filter((d) => d.requiere_preparacion).length;
-      const directos = draftItems.length - aCocina;
-      toast.success(
-        aCocina > 0 && directos > 0
-          ? `¡Comanda marchada! ${aCocina} a cocina y ${directos} listo(s) para servir`
-          : aCocina > 0
-          ? "¡Comanda marchada a cocina con éxito!"
-          : `${directos} producto(s) agregados listos para servir (no pasan por cocina)`
-      );
+      const partes = (
+        [
+          ["cocina", "a cocina"],
+          ["bar", "a bar"],
+          ["directo", "listo(s) para servir"],
+        ] as const
+      )
+        .map(([destino, texto]) => [draftItems.filter((d) => destinoDe(d) === destino).length, texto] as const)
+        .filter(([cantidad]) => cantidad > 0)
+        .map(([cantidad, texto]) => `${cantidad} ${texto}`);
+      toast.success(`¡Comanda marchada! ${partes.join(", ")}`);
 
       // Efecto sonoro de comanda enviada
       try {
@@ -857,6 +884,17 @@ export default function ComandasPage() {
     return matchBusqueda && matchCat;
   });
 
+  const avanceComanda = resumenPreparacion(itemsEnviados, idsEstaciones);
+  const estacionesDraft = (["cocina", "bar"] as const).filter((e) =>
+    draftItems.some((d) => destinoDe(d) === e)
+  );
+  const textoMarchar =
+    draftItems.length === 0
+      ? "Marchar Comanda"
+      : estacionesDraft.length === 0
+      ? "Agregar a la Comanda"
+      : `Marchar a ${estacionesDraft.map((e) => NOMBRE_ESTACION[e]).join(" y ")}`;
+
   return (
     <div className="h-[calc(100vh-6rem)] flex flex-col lg:flex-row gap-4 overflow-hidden">
       {/* Columna Izquierda: Mesas y Catálogo de Platos */}
@@ -1045,7 +1083,7 @@ export default function ComandasPage() {
                 <div className="space-y-1.5">
                   <div className="flex items-center justify-between">
                     <span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground flex items-center gap-1">
-                      <Clock className="h-3 w-3" /> Marchados en Cocina ({itemsEnviados.length})
+                      <Clock className="h-3 w-3" /> Marchados ({itemsEnviados.length})
                     </span>
                     {itemsEnviados.filter((i) => i.estado === "listo").length > 1 && (
                       <Button
@@ -1060,6 +1098,7 @@ export default function ComandasPage() {
                       </Button>
                     )}
                   </div>
+                  <AvancePreparacion resumen={avanceComanda} />
                   <div className="space-y-1.5">
                     {itemsEnviados.map((it) => {
                       const isListo = it.estado === "listo";
@@ -1109,8 +1148,8 @@ export default function ComandasPage() {
                                   : isEntregado
                                   ? "✓ Entregado"
                                   : isPreparando
-                                  ? "🍳 En Cocina"
-                                  : "⏳ Pendiente"}
+                                  ? `En ${NOMBRE_ESTACION[estacionDe(it.estacion_id, idsEstaciones)]}`
+                                  : `⏳ Pendiente en ${NOMBRE_ESTACION[estacionDe(it.estacion_id, idsEstaciones)]}`}
                               </span>
 
                               {isListo && (
@@ -1156,19 +1195,24 @@ export default function ComandasPage() {
                           <div className="font-bold text-foreground">
                             {nombreItem(d.producto, d.variante)}
                           </div>
-                          <button
-                            type="button"
-                            onClick={() => alternarCocinaDraft(idx)}
-                            title="Toca para cambiar si este producto pasa por cocina"
-                            className={cn(
-                              "my-1 h-7 px-2 rounded-md border text-[11px] font-semibold",
-                              d.requiere_preparacion
-                                ? "border-orange-500/40 bg-orange-500/10 text-orange-700 dark:text-orange-400"
-                                : "border-sky-500/40 bg-sky-500/10 text-sky-700 dark:text-sky-400"
-                            )}
-                          >
-                            {d.requiere_preparacion ? "A cocina" : "Directo, sin cocina"}
-                          </button>
+                          <div className="my-1 inline-flex rounded-md border border-border overflow-hidden" title="Cambia dónde se prepara, solo en este pedido">
+                            {destinosDisponibles.map((op) => (
+                              <button
+                                key={op}
+                                type="button"
+                                aria-pressed={destinoDe(d) === op}
+                                onClick={() => cambiarDestinoDraft(idx, op)}
+                                className={cn(
+                                  "h-7 px-2 text-[11px] font-semibold border-r border-border last:border-r-0",
+                                  destinoDe(d) === op
+                                    ? "bg-primary text-primary-foreground"
+                                    : "bg-background text-muted-foreground hover:bg-muted"
+                                )}
+                              >
+                                {op === "directo" ? "Directo" : NOMBRE_ESTACION[op]}
+                              </button>
+                            ))}
+                          </div>
                           {d.notas ? (
                             <button
                               onClick={() => abrirModalNota(d)}
@@ -1249,7 +1293,7 @@ export default function ComandasPage() {
               ) : (
                 <>
                   <Flame className="h-4 w-4 text-orange-400" />
-                  Marchar a Cocina {draftItems.length > 0 ? `(${draftItems.length})` : ""}
+                  {textoMarchar} {draftItems.length > 0 ? `(${draftItems.length})` : ""}
                 </>
               )}
             </Button>
@@ -1489,6 +1533,16 @@ export default function ComandasPage() {
                 ))}
               </div>
             </div>
+
+            {!avanceComanda.completa && (
+              <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 space-y-1.5 text-xs">
+                <p className="font-semibold text-amber-800 dark:text-amber-300">
+                  Este pedido aún no está completo. Si cobras ahora, deja de verse en las pantallas de
+                  preparación.
+                </p>
+                <AvancePreparacion resumen={avanceComanda} />
+              </div>
+            )}
 
             {metodoPagoCierre === "efectivo" && (
               <div className="space-y-3 rounded-lg border bg-muted/30 p-3">

@@ -33,6 +33,8 @@ import {
   ShieldAlert,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { useEstaciones, resumenPreparacion, type ItemPreparacion } from "@/lib/estaciones";
+import { AvancePreparacion } from "@/components/comandas/avance-preparacion";
 import { imprimirTicketTermico, descargarTicketPDF } from "@/lib/ticket";
 import { exportarVentasAExcel } from "@/lib/excel";
 
@@ -51,6 +53,9 @@ export default function VentasPage() {
   const [ventaSeleccionada, setVentaSeleccionada] = useState<Venta | null>(null);
   const [detalles, setDetalles] = useState<DetalleVenta[]>([]);
   const [loadingDetalles, setLoadingDetalles] = useState(false);
+  // Solo ventas que nacen de una comanda: ítems con su avance en Cocina y Bar
+  const [itemsComanda, setItemsComanda] = useState<{ ventaId: string; items: ItemPreparacion[] } | null>(null);
+  const { ids: idsEstaciones } = useEstaciones(negocio?.id);
   const [configFiscal, setConfigFiscal] = useState<any>(null);
 
   const fetchVentas = async () => {
@@ -117,6 +122,19 @@ export default function VentasPage() {
 
       if (error) throw error;
       setDetalles(data || []);
+
+      // Dato complementario: si falla, el detalle de la venta se muestra igual
+      const { data: comandas } = await supabase
+        .from("comandas")
+        .select("id")
+        .eq("venta_id", venta.id);
+      if (comandas && comandas.length > 0) {
+        const { data: items } = await supabase
+          .from("comanda_items")
+          .select("*")
+          .in("comanda_id", comandas.map((c) => c.id));
+        setItemsComanda({ ventaId: venta.id, items: items || [] });
+      }
     } catch (err: any) {
       toast.error(err.message || "Error al cargar los detalles");
     } finally {
@@ -592,6 +610,20 @@ export default function VentasPage() {
                     <span>{ventaSeleccionada?.pago}</span>
                   </div>
                 </div>
+
+                {(() => {
+                  if (!itemsComanda || itemsComanda.ventaId !== ventaSeleccionada?.id) return null;
+                  const resumen = resumenPreparacion(itemsComanda.items, idsEstaciones);
+                  if (resumen.estaciones.length === 0) return null;
+                  return (
+                    <div className="p-3 rounded-lg border border-border space-y-1.5 text-xs">
+                      <div className="font-bold text-foreground">
+                        {resumen.completa ? "Preparación" : "Cobrada con preparación sin terminar"}
+                      </div>
+                      <AvancePreparacion resumen={resumen} />
+                    </div>
+                  );
+                })()}
 
                 {/* Sección Documento Tributario LibreDTE (SII) */}
                 <div className="p-3 rounded-xl border border-border bg-card space-y-2 text-xs">

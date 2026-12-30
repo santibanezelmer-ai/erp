@@ -114,7 +114,7 @@ function DashboardContent({ children }: { children: React.ReactNode }) {
           ? [
               { name: "Mesas", href: "/mesas", icon: UtensilsCrossed },
               { name: "Comandas", href: "/comandas", icon: Layers },
-              { name: "Cocina (KDS)", href: "/cocina", icon: ChefHat },
+              { name: "Cocina y Bar (KDS)", href: "/cocina", icon: ChefHat },
               { name: "Reservas", href: "/reservas", icon: CalendarDays },
             ]
           : []),

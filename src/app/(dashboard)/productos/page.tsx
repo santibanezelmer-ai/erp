@@ -46,6 +46,7 @@ import {
   Info,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { useEstaciones, estacionDe, destinoDeProducto, NOMBRE_ESTACION, type Destino } from "@/lib/estaciones";
 import { BarcodeScanner } from "@/components/BarcodeScanner";
 import {
   exportarProductosAExcel,
@@ -126,8 +127,12 @@ export default function ProductosPage() {
   const [stock, setStock] = useState<string>("0");
   const [stockMin, setStockMin] = useState<string>("5");
   const [sinControlStock, setSinControlStock] = useState(false);
-  // Solo restaurantes: si el producto pasa por cocina al marchar la comanda
-  const [requierePreparacion, setRequierePreparacion] = useState(true);
+  // Solo restaurantes: estación que prepara el producto al marchar la comanda
+  const { ids: idsEstaciones, estado: estadoEstaciones } = useEstaciones(
+    esRestaurante ? negocio?.id : null
+  );
+  // null = sin cambios en el formulario: vale lo que ya tiene el producto
+  const [destinoElegido, setDestino] = useState<Destino | null>(null);
   const [guardandoCocinaMasiva, setGuardandoCocinaMasiva] = useState(false);
   const [activo, setActivo] = useState(true);
 
@@ -285,8 +290,14 @@ export default function ProductosPage() {
     }
   };
 
-  // Restaurantes: definir en lote si los productos seleccionados pasan por cocina
-  const aplicarCocinaMasiva = async (requiere: boolean) => {
+  // "Directo" no toca la estación guardada, por si el producto vuelve a prepararse
+  const camposDestino = (d: Destino) => ({
+    requiere_preparacion: d !== "directo",
+    ...(d !== "directo" && idsEstaciones ? { estacion_cocina_id: idsEstaciones[d] } : {}),
+  });
+
+  // Restaurantes: definir en lote qué estación prepara los productos seleccionados
+  const aplicarDestinoMasivo = async (nuevo: Destino) => {
     if (!negocio?.id || selectedIds.size === 0) return;
     const idsArray = Array.from(selectedIds);
     const supabase = createClient();
@@ -296,7 +307,7 @@ export default function ProductosPage() {
       for (let i = 0; i < idsArray.length; i += 100) {
         const { data, error } = await supabase
           .from("productos")
-          .update({ requiere_preparacion: requiere })
+          .update(camposDestino(nuevo))
           .eq("negocio_id", negocio.id)
           .in("id", idsArray.slice(i, i + 100))
           .select("id");
@@ -305,7 +316,7 @@ export default function ProductosPage() {
       }
 
       setProductos((prev) =>
-        prev.map((p) => (actualizados.has(p.id) ? { ...p, requiere_preparacion: requiere } : p))
+        prev.map((p) => (actualizados.has(p.id) ? { ...p, ...camposDestino(nuevo) } : p))
       );
 
       if (actualizados.size < idsArray.length) {
@@ -315,9 +326,9 @@ export default function ProductosPage() {
         return;
       }
       toast.success(
-        requiere
-          ? `${actualizados.size} producto(s) ahora pasan por cocina`
-          : `${actualizados.size} producto(s) ya no pasan por cocina`
+        nuevo === "directo"
+          ? `${actualizados.size} producto(s) ahora van directo, sin preparación`
+          : `${actualizados.size} producto(s) ahora se preparan en ${NOMBRE_ESTACION[nuevo]}`
       );
       setSelectedIds(new Set());
     } catch (err: any) {
@@ -331,6 +342,12 @@ export default function ProductosPage() {
   useEffect(() => {
     fetchProductos();
   }, [negocio?.id]);
+
+  const destino: Destino =
+    destinoElegido ?? (productoEdit ? destinoDeProducto(productoEdit, idsEstaciones) : "cocina");
+  // Bar solo se ofrece cuando ya se puede guardar
+  const destinosDisponibles: Destino[] =
+    estadoEstaciones === "lista" ? ["cocina", "bar", "directo"] : ["cocina", "directo"];
 
   const variantsOf = (prodId: string): Variante[] => {
     return variantes.filter((v) => v.producto_id === prodId);
@@ -348,7 +365,7 @@ export default function ProductosPage() {
     setStock("0");
     setStockMin("5");
     setSinControlStock(false);
-    setRequierePreparacion(true);
+    setDestino(null);
     setActivo(true);
     setModalOpen(true);
   };
@@ -365,7 +382,7 @@ export default function ProductosPage() {
     setStock(String(prod.stock || 0));
     setStockMin(String(prod.stock_min || 5));
     setSinControlStock(prod.sin_control_stock || false);
-    setRequierePreparacion(prod.requiere_preparacion ?? true);
+    setDestino(null);
     setActivo(prod.activo);
     setModalOpen(true);
   };
@@ -450,7 +467,7 @@ export default function ProductosPage() {
         sin_control_stock: sinControlStock,
         activo: activo,
         // Solo se edita en restaurantes; en otros rubros se conserva el valor existente
-        ...(esRestaurante ? { requiere_preparacion: requierePreparacion } : {}),
+        ...(esRestaurante && destinoElegido ? camposDestino(destinoElegido) : {}),
       };
 
       if (productoEdit?.id) {
@@ -858,24 +875,19 @@ export default function ProductosPage() {
           <div className="flex flex-wrap items-center gap-2">
             {esRestaurante && (
               <>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  onClick={() => aplicarCocinaMasiva(true)}
-                  disabled={guardandoCocinaMasiva}
-                  className="text-xs font-semibold h-8"
-                >
-                  Pasan por cocina
-                </Button>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  onClick={() => aplicarCocinaMasiva(false)}
-                  disabled={guardandoCocinaMasiva}
-                  className="text-xs font-semibold h-8"
-                >
-                  No pasan por cocina
-                </Button>
+                <span className="text-xs text-muted-foreground">Se prepara en:</span>
+                {destinosDisponibles.map((d) => (
+                  <Button
+                    key={d}
+                    size="sm"
+                    variant="outline"
+                    onClick={() => aplicarDestinoMasivo(d)}
+                    disabled={guardandoCocinaMasiva}
+                    className="text-xs font-semibold h-8"
+                  >
+                    {d === "directo" ? "Sin preparación" : NOMBRE_ESTACION[d]}
+                  </Button>
+                ))}
               </>
             )}
             <Button
@@ -1009,11 +1021,21 @@ export default function ProductosPage() {
                                 {esRestaurante && prod.requiere_preparacion === false && (
                                   <span
                                     className="text-[10px] font-semibold text-sky-700 dark:text-sky-400 bg-sky-500/10 px-1.5 py-0.5 rounded"
-                                    title="No pasa por cocina: queda listo para servir en la comanda"
+                                    title="No pasa por ninguna estación: queda listo para servir en la comanda"
                                   >
-                                    Sin cocina
+                                    Sin preparación
                                   </span>
                                 )}
+                                {esRestaurante &&
+                                  prod.requiere_preparacion !== false &&
+                                  estacionDe(prod.estacion_cocina_id, idsEstaciones) === "bar" && (
+                                    <span
+                                      className="text-[10px] font-semibold text-violet-700 dark:text-violet-400 bg-violet-500/10 px-1.5 py-0.5 rounded"
+                                      title="Se prepara en Bar"
+                                    >
+                                      Bar
+                                    </span>
+                                  )}
                                 {vs.length > 0 && (
                                   <button
                                     type="button"
@@ -1573,27 +1595,37 @@ export default function ProductosPage() {
                   )}
                 </div>
 
-                {/* Solo restaurantes: ¿pasa por cocina? */}
+                {/* Solo restaurantes: ¿dónde se prepara? */}
                 {esRestaurante && (
-                  <label className="flex items-center justify-between gap-3 p-4 rounded-xl border border-border bg-card/60 shadow-2xs cursor-pointer">
-                    <div className="space-y-0.5">
-                      <div className="text-xs font-bold text-foreground uppercase tracking-wider">
-                        Requiere preparación
-                      </div>
-                      <div className="text-[10px] text-muted-foreground">
-                        {requierePreparacion
-                          ? "Se envía a cocina al marchar la comanda (platos, tragos preparados)."
-                          : "No pasa por cocina: queda en la comanda listo para servir (bebidas envasadas, postres listos)."}
-                      </div>
+                  <div className="p-4 rounded-xl border border-border bg-card/60 shadow-2xs space-y-2.5">
+                    <div className="text-xs font-bold text-foreground uppercase tracking-wider">
+                      Área de preparación
                     </div>
-                    <input
-                      type="checkbox"
-                      checked={requierePreparacion}
-                      onChange={(e) => setRequierePreparacion(e.target.checked)}
-                      className="h-4 w-4 rounded border-border text-primary cursor-pointer"
-                      disabled={saving}
-                    />
-                  </label>
+                    <div className="flex gap-2">
+                      {destinosDisponibles.map((d) => (
+                        <button
+                          key={d}
+                          type="button"
+                          aria-pressed={destino === d}
+                          onClick={() => setDestino(d)}
+                          disabled={saving}
+                          className={cn(
+                            "flex-1 px-2 py-2 rounded-lg border text-xs font-semibold transition-colors",
+                            destino === d
+                              ? "bg-primary text-primary-foreground border-primary"
+                              : "bg-background border-border text-muted-foreground hover:bg-muted"
+                          )}
+                        >
+                          {d === "directo" ? "Sin preparación" : NOMBRE_ESTACION[d]}
+                        </button>
+                      ))}
+                    </div>
+                    <p className="text-[11px] text-muted-foreground">
+                      {destino === "directo"
+                        ? "No pasa por ninguna estación: queda en la comanda listo para servir."
+                        : `Al marchar la comanda aparece solo en la pantalla de ${NOMBRE_ESTACION[destino]}.`}
+                    </p>
+                  </div>
                 )}
 
                 {/* Tarjeta 5: Control de Inventario */}

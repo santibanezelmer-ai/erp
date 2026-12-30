@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { useTenant } from "@/contexts/tenant-context";
 import { createClient } from "@/lib/supabase/client";
+import { filtroVentasSucursal } from "@/lib/sucursal";
 import { formatMoney } from "@/lib/format";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -37,7 +38,7 @@ import {
 import { toast } from "sonner";
 
 export default function ReportesPage() {
-  const { negocio, sucursalActiva } = useTenant();
+  const { negocio, sucursalActiva, sucursales } = useTenant();
   const [tabActiva, setTabActiva] = useState<"general" | "fiscal">("general");
 
   // Métricas generales
@@ -102,7 +103,7 @@ export default function ReportesPage() {
           qVentas = qVentas.gte("created_at", fechaInicio);
         }
         if (sucursalActiva?.id) {
-          qVentas = qVentas.eq("sucursal_id", sucursalActiva.id);
+          qVentas = qVentas.or(filtroVentasSucursal(sucursalActiva.id, sucursales.length));
         }
 
         const { data: vts } = await qVentas;

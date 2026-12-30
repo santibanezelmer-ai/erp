@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState, useRef } from "react";
+import Link from "next/link";
 import { useTenant } from "@/contexts/tenant-context";
 import { createClient } from "@/lib/supabase/client";
 import { formatMoney } from "@/lib/format";
@@ -11,6 +12,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter, DialogDescription } from "@/components/ui/dialog";
+import { ScrollLateral } from "@/components/ui/scroll-lateral";
 import { toast } from "sonner";
 import {
   Layers,
@@ -34,7 +36,7 @@ import {
   CheckCheck,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { imprimirTicketTermico } from "@/lib/ticket";
+import { imprimirTicketTermico, type AnchoTicket, type TicketData } from "@/lib/ticket";
 
 type Mesa = Database["public"]["Tables"]["mesas"]["Row"];
 type Producto = Database["public"]["Tables"]["productos"]["Row"];
@@ -52,7 +54,7 @@ interface ItemDraft {
 }
 
 export default function ComandasPage() {
-  const { negocio, profile } = useTenant();
+  const { negocio, profile, sucursalActiva } = useTenant();
   const [mesas, setMesas] = useState<Mesa[]>([]);
   const [productos, setProductos] = useState<Producto[]>([]);
   const [variantes, setVariantes] = useState<Variante[]>([]);
@@ -91,6 +93,9 @@ export default function ComandasPage() {
   const [metodoPagoCierre, setMetodoPagoCierre] = useState<"efectivo" | "debito" | "credito" | "transferencia">("efectivo");
   const [efectivoRecibido, setEfectivoRecibido] = useState("");
   const [cerrandoComanda, setCerrandoComanda] = useState(false);
+  // Venta recién cobrada, lista para imprimir como pagada
+  const [ticketPagado, setTicketPagado] = useState<TicketData | null>(null);
+  const [datosNegocio, setDatosNegocio] = useState<Partial<TicketData>>({});
 
   // Estados de entrega e interactividad en tiempo real
   const [actualizandoItemId, setActualizandoItemId] = useState<string | null>(null);
@@ -147,7 +152,7 @@ export default function ComandasPage() {
     const supabase = createClient();
 
     try {
-      const [mesasRes, prodsRes, varsRes] = await Promise.all([
+      const [mesasRes, prodsRes, varsRes, cfgRes] = await Promise.all([
         supabase
           .from("mesas")
           .select("*")
@@ -165,7 +170,25 @@ export default function ComandasPage() {
           .eq("negocio_id", negocio.id)
           .eq("activo", true)
           .order("nombre", { ascending: true }),
+        supabase
+          .from("configuracion")
+          .select("libredte_config, rut, business_name, direccion, telefono")
+          .eq("negocio_id", negocio.id)
+          .maybeSingle(),
       ]);
+
+      // Mismos datos de encabezado que usa el ticket de Ventas
+      const cfg = cfgRes.data;
+      const fiscal = (cfg?.libredte_config as Record<string, any> | null) || {};
+      setDatosNegocio({
+        negocioNombre: fiscal.razonSocial || cfg?.business_name || negocio.nombre,
+        negocioRut: fiscal.rutEmisor || cfg?.rut || negocio.rut || null,
+        negocioGiro: fiscal.giro || null,
+        negocioDireccion: fiscal.direccion || cfg?.direccion || negocio.direccion || null,
+        negocioComuna: fiscal.comuna || null,
+        negocioCiudad: fiscal.ciudad || null,
+        negocioTelefono: cfg?.telefono || null,
+      });
 
       setMesas(mesasRes.data || []);
       setProductos(prodsRes.data || []);
@@ -360,6 +383,13 @@ export default function ComandasPage() {
       copy[index].qty = newQty;
       return copy;
     });
+  };
+
+  // Cambia el destino solo en este pedido; el producto conserva su configuración
+  const alternarCocinaDraft = (index: number) => {
+    setDraftItems((prev) =>
+      prev.map((i, n) => (n === index ? { ...i, requiere_preparacion: !i.requiere_preparacion } : i))
+    );
   };
 
   const abrirModalNota = (item: ItemDraft) => {
@@ -628,15 +658,42 @@ export default function ComandasPage() {
         _comanda_id: comandaActiva.id,
         _pago: metodoPagoCierre,
         _efectivo_rec: metodoPagoCierre === "efectivo" && efectivoRecibido ? Number(efectivoRecibido) : null,
-        _sucursal_id: null,
+        _sucursal_id: sucursalActiva?.id || null,
       });
 
       if (error) throw error;
 
       if (data?.ya_cobrada) {
-        toast.info(data.mensaje || "La comanda ya había sido cobrada exitosamente.");
+        toast.info("Esta comanda ya estaba cobrada. Puedes imprimir el ticket desde Ventas.");
       } else {
         toast.success("¡Comanda cobrada y cerrada exitosamente!");
+        const total = Number(data?.total ?? totalComanda);
+        const recibido = metodoPagoCierre === "efectivo" ? Number(efectivoRecibido) : null;
+        setTicketPagado({
+          negocioNombre: negocio.nombre || "Restaurante",
+          ...datosNegocio,
+          sucursalNombre: sucursalActiva?.nombre || null,
+          logoUrl: negocio.logo_url || (negocio.perfil?.startsWith("http") ? negocio.perfil : null),
+          folio: String(data?.venta_id || comandaActiva.id).slice(0, 8).toUpperCase(),
+          fecha: new Date(),
+          cajero: profile?.nombre || null,
+          mesa: mesaSeleccionada ? `Mesa #${mesaSeleccionada.numero}` : "Para Llevar",
+          items: itemsEnviados
+            .filter((i) => i.estado !== "cancelado")
+            .map((i) => ({
+              nombre: i.nombre,
+              qty: i.qty,
+              precio: Number(i.precio),
+              subtotal: i.qty * Number(i.precio),
+              nota: i.notas,
+            })),
+          subtotal: total,
+          total,
+          metodoPago: metodoPagoCierre,
+          efectivoRecibido: recibido,
+          vuelto: recibido == null ? null : Math.max(0, recibido - total),
+          sello: "PAGADO",
+        });
       }
 
       setCerrarModalOpen(false);
@@ -653,7 +710,7 @@ export default function ComandasPage() {
   };
 
   // Imprimir Pre-cuenta para el cliente
-  const imprimirPrecuenta = () => {
+  const imprimirPrecuenta = (ancho: AnchoTicket) => {
     if (!comandaActiva && draftItems.length === 0) return;
     const todos = [
       ...itemsEnviados.map((i) => ({
@@ -687,7 +744,7 @@ export default function ComandasPage() {
         metodoPago: "Pendiente de pago",
         mensajePie: "PRE-CUENTA DE SERVICIO • Propina del 10% voluntaria sugerida",
       },
-      80
+      ancho
     );
   };
 
@@ -767,13 +824,15 @@ export default function ComandasPage() {
             />
           </div>
 
-          <div className="flex items-center gap-1.5 overflow-x-auto pb-1 scrollbar-none">
+          <ScrollLateral etiqueta="categorías" activo={categoriaSeleccionada}>
             {categorias.map((cat) => (
               <button
                 key={cat}
+                type="button"
+                aria-pressed={categoriaSeleccionada === cat}
                 onClick={() => setCategoriaSeleccionada(cat)}
                 className={cn(
-                  "px-2.5 py-1 rounded-lg text-[11px] font-semibold whitespace-nowrap border capitalize transition-all",
+                  "shrink-0 h-9 px-3 rounded-lg text-xs font-semibold whitespace-nowrap border capitalize transition-colors",
                   categoriaSeleccionada === cat
                     ? "bg-primary text-primary-foreground border-primary"
                     : "bg-background border-border text-muted-foreground hover:bg-muted"
@@ -782,7 +841,7 @@ export default function ComandasPage() {
                 {cat === "todas" ? "Todos" : cat}
               </button>
             ))}
-          </div>
+          </ScrollLateral>
         </div>
 
         {/* Grid de Platos */}
@@ -844,17 +903,27 @@ export default function ComandasPage() {
             </p>
           </div>
 
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={imprimirPrecuenta}
-            disabled={itemsEnviados.length === 0 && draftItems.length === 0}
-            className="h-7 text-xs gap-1"
-            title="Imprimir pre-cuenta para mesa"
-          >
-            <Printer className="h-3.5 w-3.5" />
-            Pre-cuenta
-          </Button>
+          <div className="shrink-0 space-y-1">
+            <span className="flex items-center justify-end gap-1 text-[11px] font-semibold text-muted-foreground">
+              <Printer className="h-3.5 w-3.5" />
+              Pre-cuenta
+            </span>
+            <div className="flex gap-1">
+              {([58, 80] as const).map((ancho) => (
+                <Button
+                  key={ancho}
+                  variant="outline"
+                  size="sm"
+                  onClick={() => imprimirPrecuenta(ancho)}
+                  disabled={itemsEnviados.length === 0 && draftItems.length === 0}
+                  className="h-8 px-2.5 text-xs"
+                  title={`Imprimir pre-cuenta en papel de ${ancho}mm`}
+                >
+                  {ancho}mm
+                </Button>
+              ))}
+            </div>
+          </div>
         </div>
 
         {/* Lista de Ítems */}
@@ -986,12 +1055,20 @@ export default function ComandasPage() {
                         <div className="flex-1 pr-2">
                           <div className="font-bold text-foreground">
                             {nombreItem(d.producto, d.variante)}
-                            {!d.requiere_preparacion && (
-                              <span className="ml-1.5 align-middle text-[9px] font-semibold text-sky-700 dark:text-sky-400 bg-sky-500/10 px-1 py-0.5 rounded">
-                                Directo
-                              </span>
-                            )}
                           </div>
+                          <button
+                            type="button"
+                            onClick={() => alternarCocinaDraft(idx)}
+                            title="Toca para cambiar si este producto pasa por cocina"
+                            className={cn(
+                              "my-1 h-7 px-2 rounded-md border text-[11px] font-semibold",
+                              d.requiere_preparacion
+                                ? "border-orange-500/40 bg-orange-500/10 text-orange-700 dark:text-orange-400"
+                                : "border-sky-500/40 bg-sky-500/10 text-sky-700 dark:text-sky-400"
+                            )}
+                          >
+                            {d.requiere_preparacion ? "A cocina" : "Directo, sin cocina"}
+                          </button>
                           {d.notas ? (
                             <button
                               onClick={() => abrirModalNota(d)}
@@ -1191,6 +1268,43 @@ export default function ComandasPage() {
             </Button>
             <Button size="sm" onClick={guardarNota}>
               Guardar Nota
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Venta cobrada: imprimir como pagada */}
+      <Dialog open={!!ticketPagado} onOpenChange={(v) => !v && setTicketPagado(null)}>
+        <DialogContent className="sm:max-w-sm">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-base font-bold">
+              <CheckCircle2 className="h-5 w-5 text-emerald-600" />
+              {ticketPagado?.mesa} pagada
+            </DialogTitle>
+            <DialogDescription className="text-xs">
+              Venta #{ticketPagado?.folio} por {formatMoney(ticketPagado?.total ?? 0)}, guardada en Ventas.
+              {ticketPagado?.vuelto ? ` Vuelto: ${formatMoney(ticketPagado.vuelto)}.` : ""}
+            </DialogDescription>
+          </DialogHeader>
+          <div className="grid grid-cols-2 gap-2 py-2">
+            {([58, 80] as const).map((ancho) => (
+              <Button
+                key={ancho}
+                variant="outline"
+                onClick={() => ticketPagado && imprimirTicketTermico(ticketPagado, ancho)}
+                className="gap-1.5 text-xs font-semibold"
+              >
+                <Printer className="h-3.5 w-3.5 text-primary" />
+                Imprimir {ancho}mm
+              </Button>
+            ))}
+          </div>
+          <DialogFooter>
+            <Button asChild variant="ghost" size="sm">
+              <Link href="/ventas">Ver en Ventas</Link>
+            </Button>
+            <Button size="sm" onClick={() => setTicketPagado(null)}>
+              Listo
             </Button>
           </DialogFooter>
         </DialogContent>

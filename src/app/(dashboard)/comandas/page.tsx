@@ -11,6 +11,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter, DialogDescription } from "@/components/ui/dialog";
+import { ScrollLateral } from "@/components/ui/scroll-lateral";
 import { toast } from "sonner";
 import {
   Layers,
@@ -767,13 +768,15 @@ export default function ComandasPage() {
             />
           </div>
 
-          <div className="flex items-center gap-1.5 overflow-x-auto pb-1 scrollbar-none">
+          <ScrollLateral etiqueta="categorías" activo={categoriaSeleccionada}>
             {categorias.map((cat) => (
               <button
                 key={cat}
+                type="button"
+                aria-pressed={categoriaSeleccionada === cat}
                 onClick={() => setCategoriaSeleccionada(cat)}
                 className={cn(
-                  "px-2.5 py-1 rounded-lg text-[11px] font-semibold whitespace-nowrap border capitalize transition-all",
+                  "shrink-0 h-9 px-3 rounded-lg text-xs font-semibold whitespace-nowrap border capitalize transition-colors",
                   categoriaSeleccionada === cat
                     ? "bg-primary text-primary-foreground border-primary"
                     : "bg-background border-border text-muted-foreground hover:bg-muted"
@@ -782,7 +785,7 @@ export default function ComandasPage() {
                 {cat === "todas" ? "Todos" : cat}
               </button>
             ))}
-          </div>
+          </ScrollLateral>
         </div>
 
         {/* Grid de Platos */}

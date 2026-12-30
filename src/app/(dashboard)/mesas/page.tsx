@@ -27,6 +27,7 @@ import {
   ArrowRight,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { LiberarMesaDialog } from "@/components/mesas/liberar-mesa-dialog";
 
 type Area = Database["public"]["Tables"]["areas"]["Row"];
 type Mesa = Database["public"]["Tables"]["mesas"]["Row"];
@@ -48,6 +49,9 @@ export default function MesasPage() {
   const [comandaItems, setComandaItems] = useState<ItemResumen[]>([]);
   const [loading, setLoading] = useState(true);
   const [areaSeleccionada, setAreaSeleccionada] = useState<string>("todas");
+
+  // Mesa que se quiere liberar (pide confirmación o cobrar antes)
+  const [mesaALiberar, setMesaALiberar] = useState<Mesa | null>(null);
 
   // Modal Nueva Mesa
   const [modalMesaOpen, setModalMesaOpen] = useState(false);
@@ -218,15 +222,17 @@ export default function MesasPage() {
     }
   };
 
-  const cambiarEstadoMesa = async (mesa: Mesa, nuevoEstado: "libre" | "ocupada" | "reservada") => {
+  const cambiarEstadoMesa = async (mesa: Mesa, nuevoEstado: "ocupada" | "reservada") => {
     const supabase = createClient();
     try {
-      const { error } = await supabase
+      const { data, error } = await supabase
         .from("mesas")
         .update({ estado: nuevoEstado })
-        .eq("id", mesa.id);
+        .eq("id", mesa.id)
+        .select("id");
 
       if (error) throw error;
+      if (!data?.length) throw new Error("La mesa no se pudo actualizar. Revisa tus permisos.");
       toast.success(`Mesa ${mesa.numero} marcada como ${nuevoEstado}`);
       fetchData();
     } catch (err: any) {
@@ -327,11 +333,13 @@ export default function MesasPage() {
       ) : (
         <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-4">
           {mesasFiltradas.map((mesa) => {
-            const comanda = comandasActivas.find((c) => c.mesa_id === mesa.id);
+            // Una mesa puede tener más de una cuenta abierta
+            const comandas = comandasActivas.filter((c) => c.mesa_id === mesa.id);
+            const comanda = comandas[0];
             const isOcupada = mesa.estado === "ocupada" || !!comanda;
             const isReservada = mesa.estado === "reservada";
 
-            const itemsMesa = comanda ? comandaItems.filter((it) => it.comanda_id === comanda.id) : [];
+            const itemsMesa = comandaItems.filter((it) => comandas.some((c) => c.id === it.comanda_id));
             const platosListos = itemsMesa.filter((it) => it.estado === "listo").reduce((acc, it) => acc + (it.qty || 1), 0);
             const platosEnCocina = itemsMesa.filter((it) => it.estado === "pendiente" || it.estado === "preparando").reduce((acc, it) => acc + (it.qty || 1), 0);
             const platosEntregados = itemsMesa.filter((it) => it.estado === "entregado").reduce((acc, it) => acc + (it.qty || 1), 0);
@@ -379,7 +387,8 @@ export default function MesasPage() {
                   </div>
                   {comanda && (
                     <div className="font-bold text-foreground text-sm pt-0.5">
-                      Cuenta: {formatMoney(comanda.total)}
+                      {comandas.length > 1 ? `${comandas.length} cuentas` : "Cuenta"}:{" "}
+                      {formatMoney(comandas.reduce((a, c) => a + Number(c.total), 0))}
                     </div>
                   )}
 
@@ -406,7 +415,7 @@ export default function MesasPage() {
                 <div className="space-y-1.5 pt-2 border-t border-border/60">
                   {comanda && (
                     <Link
-                      href="/comandas"
+                      href={`/comandas?mesa=${mesa.id}`}
                       className="w-full text-center text-[10px] font-bold text-primary hover:underline flex items-center justify-center gap-1 py-0.5"
                     >
                       Ir a Comanda <ArrowRight className="h-2.5 w-2.5" />
@@ -417,7 +426,7 @@ export default function MesasPage() {
                       <Button
                         size="sm"
                         variant="outline"
-                        onClick={() => cambiarEstadoMesa(mesa, "libre")}
+                        onClick={() => setMesaALiberar(mesa)}
                         className="w-full h-7 text-[11px] font-semibold text-emerald-600 border-emerald-500/40 hover:bg-emerald-500/10"
                       >
                         Liberar Mesa
@@ -444,6 +453,20 @@ export default function MesasPage() {
             );
           })}
         </div>
+      )}
+
+      {mesaALiberar && negocio?.id && (
+        <LiberarMesaDialog
+          key={mesaALiberar.id}
+          mesa={mesaALiberar}
+          negocioId={negocio.id}
+          alCerrar={() => setMesaALiberar(null)}
+          alLiberar={(id) => {
+            setMesas((prev) => prev.map((m) => (m.id === id ? { ...m, estado: "libre" } : m)));
+            setComandasActivas((prev) => prev.filter((c) => c.mesa_id !== id));
+            fetchData();
+          }}
+        />
       )}
 
       {/* Modal Nueva Mesa */}

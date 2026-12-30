@@ -79,9 +79,10 @@ object OperixPrinterService {
             throw Exception("Bluetooth está desactivado.")
         }
 
-        if (adapter.isDiscovering) {
-            adapter.cancelDiscovery()
-        }
+        // Desde Android 12 consultar la búsqueda exige BLUETOOTH_SCAN, que no hace falta para imprimir
+        try {
+            if (adapter.isDiscovering) adapter.cancelDiscovery()
+        } catch (ignored: SecurityException) {}
 
         val device = adapter.getRemoteDevice(address)
         val bytes = Base64.decode(dataBase64, Base64.DEFAULT)
@@ -100,10 +101,11 @@ object OperixPrinterService {
         }
 
         try {
-            val out = socket.outputStream
+            val out = socket!!.outputStream
             out.write(bytes)
             out.flush()
-            Thread.sleep(250)
+            // Cerrar antes de que la impresora vacíe su memoria corta el ticket (~20 KB/s)
+            Thread.sleep(500L + bytes.size / 20)
             true
         } catch (e: Exception) {
             throw Exception("Error al imprimir por Bluetooth Clásico SPP: ${e.message}", e)

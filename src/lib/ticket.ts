@@ -1,5 +1,8 @@
 import { QRCodeWriter, BarcodeFormat } from "@zxing/library";
 import { formatMoney } from "./format";
+import { imprimirHtml, type AnchoTicket } from "./impresion";
+
+export type { AnchoTicket };
 
 /**
  * Genera un código QR en formato SVG vectorial puro (sin dependencias de canvas ni red externa)
@@ -68,8 +71,6 @@ export interface TicketData {
   cdgSIISucur?: number | string | null;
 }
 
-export type AnchoTicket = 58 | 80;
-
 const CLAVE_ANCHO_TICKET = "operix:ancho-ticket";
 
 /** Último ancho elegido en este equipo (cada caja tiene su impresora). */
@@ -88,14 +89,17 @@ function recordarAncho(ancho: AnchoTicket) {
 }
 
 /**
- * Sin ancho explícito se usa el último elegido en este equipo.
- *
- * Imprime un ticket térmico estándar de 58mm / 80mm directamente a la impresora de punto de venta
+ * Imprime un ticket térmico de 58mm / 80mm. Sin ancho explícito se usa el último elegido en
+ * este equipo. Cómo se envía a la impresora (directo o con ventana) lo decide `impresion.ts`.
  */
 export function imprimirTicketTermico(data: TicketData, anchoElegido?: AnchoTicket) {
   const anchoMm = anchoElegido ?? anchoRecordado();
   if (anchoElegido) recordarAncho(anchoElegido);
+  return imprimirHtml(construirTicketHtml(data, anchoMm), anchoMm);
+}
 
+/** Diseño único del ticket: se usa igual en navegador y en la app Android. */
+export function construirTicketHtml(data: TicketData, anchoMm: AnchoTicket): string {
   const fechaStr = (data.fecha ? new Date(data.fecha) : new Date()).toLocaleString("es-CL", {
     day: "2-digit",
     month: "2-digit",
@@ -118,12 +122,6 @@ export function imprimirTicketTermico(data: TicketData, anchoElegido?: AnchoTick
   const margenIzquierdoMm = anchoMm === 80 ? 4 : 5;
   const anchoContenidoMm = anchoMm === 80 ? 66 : 38;
 
-  const printWindow = window.open("", "_blank", "width=400,height=600");
-  if (!printWindow) {
-    alert("Por favor habilita las ventanas emergentes (pop-ups) para imprimir el ticket.");
-    return;
-  }
-
   const itemsHtml = data.items
     .map(
       (item) => `
@@ -141,8 +139,7 @@ export function imprimirTicketTermico(data: TicketData, anchoElegido?: AnchoTick
     )
     .join("");
 
-  const content = `
-    <!DOCTYPE html>
+  return `<!DOCTYPE html>
     <html>
       <head>
         <meta charset="utf-8" />
@@ -369,28 +366,9 @@ export function imprimirTicketTermico(data: TicketData, anchoElegido?: AnchoTick
           </div>
         `
         }
-
-        <script>
-          window.onload = function() {
-            setTimeout(function() {
-              // "80mm auto" no es válido en @page: se fija el alto real del ticket en mm.
-              // El alto nunca es menor que el ancho para que el navegador no gire la hoja.
-              var altoMm = Math.ceil(document.body.getBoundingClientRect().height * 25.4 / 96) + 2;
-              altoMm = Math.max(altoMm, ${anchoMm + 1});
-              document.getElementById("tamano-papel").textContent =
-                "@page { margin: 0; size: ${anchoMm}mm " + altoMm + "mm; }";
-              window.print();
-              window.onafterprint = function() { window.close(); };
-            }, 250);
-          };
-        </script>
       </body>
     </html>
   `;
-
-  printWindow.document.open();
-  printWindow.document.write(content);
-  printWindow.document.close();
 }
 
 /**

@@ -16,6 +16,7 @@ import {
   DollarSign,
   Plus,
   Trash2,
+  Printer,
   Store,
   UtensilsCrossed,
   CheckCircle2,
@@ -46,6 +47,7 @@ import {
 } from "lucide-react";
 import { Switch } from "@/components/ui/switch";
 import { cn } from "@/lib/utils";
+import { abrirConfigImpresion } from "@/lib/impresion";
 import { limpiarRut } from "@/lib/libredte";
 
 interface Colaborador {
@@ -738,6 +740,22 @@ export default function ConfiguracionPage() {
           Parámetros generales de tu empresa, colaboradores, sucursales y moneda
         </p>
       </div>
+
+      {/* Impresora de tickets de este equipo */}
+      <Card>
+        <CardHeader className="flex flex-row items-center justify-between gap-4 space-y-0">
+          <div className="space-y-1.5">
+            <CardTitle className="text-base font-bold flex items-center gap-2">
+              <Printer className="h-4 w-4 text-primary" />
+              Impresora de tickets
+            </CardTitle>
+            <CardDescription>Imprime directo desde este equipo, sin la ventana del navegador</CardDescription>
+          </div>
+          <Button type="button" variant="outline" size="sm" onClick={abrirConfigImpresion}>
+            Configurar
+          </Button>
+        </CardHeader>
+      </Card>
 
       {/* Datos del Negocio */}
       <Card>

@@ -2,6 +2,7 @@
 
 import { useEffect, useState, useRef } from "react";
 import Link from "next/link";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useTenant } from "@/contexts/tenant-context";
 import { createClient } from "@/lib/supabase/client";
 import { formatMoney } from "@/lib/format";
@@ -45,6 +46,7 @@ import {
   type Destino,
   type IdsEstaciones,
 } from "@/lib/estaciones";
+import { cuentasDeMesa, liberarMesa, mantenerOcupadaTrasCobro } from "@/lib/mesas";
 import { AvancePreparacion } from "@/components/comandas/avance-preparacion";
 import { imprimirTicketTermico, type AnchoTicket, type TicketData } from "@/lib/ticket";
 
@@ -88,6 +90,8 @@ export default function ComandasPage() {
   const [comandaActiva, setComandaActiva] = useState<Comanda | null>(null);
   const [itemsEnviados, setItemsEnviados] = useState<ComandaItem[]>([]);
   const [cargandoComanda, setCargandoComanda] = useState(false);
+  // Cuentas sin cobrar de la mesa elegida
+  const [cuentasMesa, setCuentasMesa] = useState(0);
 
   // Nuevos ítems en borrador (por marchar/enviar a cocina)
   const [draftItems, setDraftItems] = useState<ItemDraft[]>([]);
@@ -111,6 +115,9 @@ export default function ComandasPage() {
   const [cerrandoComanda, setCerrandoComanda] = useState(false);
   // Venta recién cobrada, lista para imprimir como pagada
   const [ticketPagado, setTicketPagado] = useState<TicketData | null>(null);
+  // Mesa recién cobrada y las cuentas que aún le quedan (null si no se pudo consultar)
+  const [mesaCobrada, setMesaCobrada] = useState<{ mesa: Mesa; pendientes: number | null } | null>(null);
+  const [liberandoMesa, setLiberandoMesa] = useState(false);
   const [datosNegocio, setDatosNegocio] = useState<Partial<TicketData>>({});
 
   // Estados de entrega e interactividad en tiempo real
@@ -302,8 +309,8 @@ export default function ComandasPage() {
     };
   }, [negocio?.id]);
 
-  // Cuando se selecciona una mesa, cargar su comanda activa si existe
-  const seleccionarMesa = async (mesa: Mesa) => {
+  // Carga la cuenta abierta de la mesa. Si hay varias, la más antigua: se cobran de a una.
+  const seleccionarMesa = async (mesa: Mesa): Promise<ComandaItem[]> => {
     setMesaSeleccionada(mesa);
     setTipoPedido("mesa");
     setDraftItems([]);
@@ -317,33 +324,77 @@ export default function ComandasPage() {
         .eq("negocio_id", negocio!.id)
         .eq("mesa_id", mesa.id)
         .eq("estado", "abierta")
-        .maybeSingle();
+        .order("created_at", { ascending: true });
 
       if (error) throw error;
 
-      if (coms) {
-        setComandaActiva(coms);
-        const { data: its } = await supabase
+      let items: ComandaItem[] = [];
+      if (coms && coms.length > 0) {
+        const { data: its, error: itsError } = await supabase
           .from("comanda_items")
           .select("*")
-          .eq("comanda_id", coms.id)
+          .in("comanda_id", coms.map((c) => c.id))
           .order("created_at", { ascending: true });
-        setItemsEnviados(its || []);
+        if (itsError) throw itsError;
+        const vigentes = (id: string) =>
+          (its || []).filter((i) => i.comanda_id === id && i.estado !== "cancelado");
+        // Una comanda vacía no se puede cobrar: solo se usa si no hay otra
+        const activa = coms.find((c) => vigentes(c.id).length > 0) ?? coms[0];
+        items = (its || []).filter((i) => i.comanda_id === activa.id);
+        setComandaActiva(activa);
+        setCuentasMesa(coms.filter((c) => vigentes(c.id).length > 0).length);
       } else {
         setComandaActiva(null);
-        setItemsEnviados([]);
+        setCuentasMesa(0);
       }
-    } catch (err: any) {
+      setItemsEnviados(items);
+      return items;
+    } catch {
+      setComandaActiva(null);
+      setItemsEnviados([]);
+      setCuentasMesa(0);
       toast.error("Error al verificar comanda de la mesa");
+      return [];
     } finally {
       setCargandoComanda(false);
     }
   };
 
+  const abrirCobro = (items: ComandaItem[]) => {
+    const total = items
+      .filter((i) => i.estado !== "cancelado")
+      .reduce((a, i) => a + i.qty * Number(i.precio), 0);
+    setMetodoPagoCierre("efectivo");
+    setEfectivoRecibido(total.toString());
+    setCerrarModalOpen(true);
+  };
+
+  // Enlace desde Mesas: /comandas?mesa=ID abre la mesa y &cobrar=1 va directo al cobro
+  const router = useRouter();
+  const searchParams = useSearchParams();
+  const mesaEnlace = searchParams.get("mesa");
+  const cobrarEnlace = searchParams.get("cobrar") === "1";
+  useEffect(() => {
+    if (!mesaEnlace || loading || mesas.length === 0) return;
+    router.replace("/comandas");
+    const mesa = mesas.find((m) => m.id === mesaEnlace);
+    if (!mesa) {
+      toast.error("No se encontró la mesa");
+      return;
+    }
+    seleccionarMesa(mesa).then((items) => {
+      if (!cobrarEnlace) return;
+      if (items.some((i) => i.estado !== "cancelado")) abrirCobro(items);
+      else toast.info(`La Mesa ${mesa.numero} no tiene pedidos por cobrar`);
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mesaEnlace, loading, mesas.length]);
+
   const seleccionarParaLlevar = () => {
     setMesaSeleccionada(null);
     setTipoPedido("llevar");
     setComandaActiva(null);
+    setCuentasMesa(0);
     setItemsEnviados([]);
     setDraftItems([]);
   };
@@ -662,10 +713,7 @@ export default function ComandasPage() {
   const cerrarComanda = async () => {
     if (!comandaActiva || !negocio?.id) return;
 
-    const totalComanda = itemsEnviados.reduce(
-      (acc, i) => acc + i.qty * Number(i.precio),
-      0
-    );
+    const totalComanda = totalEnviado;
 
     // Validación preventiva de efectivo
     if (metodoPagoCierre === "efectivo") {
@@ -721,9 +769,22 @@ export default function ComandasPage() {
           vuelto: recibido == null ? null : Math.max(0, recibido - total),
           sello: "PAGADO",
         });
+
+        // El cobro ya quedó hecho: un fallo aquí no debe mostrarse como error de cobro
+        if (mesaSeleccionada) {
+          let pendientes: number | null = null;
+          try {
+            pendientes = (await cuentasDeMesa(supabase, negocio.id, mesaSeleccionada.id)).pendientes.length;
+            if (pendientes === 0) {
+              await mantenerOcupadaTrasCobro(supabase, negocio.id, mesaSeleccionada.id);
+            }
+          } catch {}
+          setMesaCobrada({ mesa: mesaSeleccionada, pendientes });
+        }
       }
 
       setCerrarModalOpen(false);
+      setCuentasMesa(0);
       setEfectivoRecibido("");
       setComandaActiva(null);
       setItemsEnviados([]);
@@ -736,11 +797,42 @@ export default function ComandasPage() {
     }
   };
 
+  const cerrarTicketPagado = () => {
+    setTicketPagado(null);
+    setMesaCobrada(null);
+  };
+
+  const cobrarSiguienteCuenta = async (mesa: Mesa) => {
+    cerrarTicketPagado();
+    const items = await seleccionarMesa(mesa);
+    if (items.some((i) => i.estado !== "cancelado")) abrirCobro(items);
+  };
+
+  const confirmarLiberarMesa = async (mesa: Mesa) => {
+    if (!negocio?.id) return;
+    setLiberandoMesa(true);
+    try {
+      const faltan = await liberarMesa(createClient(), negocio.id, mesa.id);
+      if (faltan.length > 0) {
+        setMesaCobrada({ mesa, pendientes: faltan.length });
+        toast.warning(`La Mesa ${mesa.numero} tiene pedidos nuevos sin cobrar`);
+        return;
+      }
+      setMesas((prev) => prev.map((m) => (m.id === mesa.id ? { ...m, estado: "libre" } : m)));
+      toast.success(`Mesa ${mesa.numero} disponible`);
+      cerrarTicketPagado();
+    } catch (err: any) {
+      toast.error(err.message || "No se pudo liberar la mesa");
+    } finally {
+      setLiberandoMesa(false);
+    }
+  };
+
   // Imprimir Pre-cuenta para el cliente
   const imprimirPrecuenta = (ancho: AnchoTicket) => {
     if (!comandaActiva && draftItems.length === 0) return;
     const todos = [
-      ...itemsEnviados.map((i) => ({
+      ...itemsEnviados.filter((i) => i.estado !== "cancelado").map((i) => ({
         nombre: i.nombre,
         qty: i.qty,
         precio: Number(i.precio),
@@ -776,7 +868,10 @@ export default function ComandasPage() {
   };
 
   // Cálculos de totales
-  const totalEnviado = itemsEnviados.reduce((a, b) => a + b.qty * Number(b.precio), 0);
+  // Los cancelados no se cobran (la base tampoco los incluye en la venta)
+  const totalEnviado = itemsEnviados
+    .filter((i) => i.estado !== "cancelado")
+    .reduce((a, b) => a + b.qty * Number(b.precio), 0);
   const totalDraft = draftItems.reduce((a, b) => a + b.qty * b.precio, 0);
   const totalGeneral = totalEnviado + totalDraft;
 
@@ -939,6 +1034,11 @@ export default function ComandasPage() {
                 ? `Comanda #${comandaActiva.id.slice(0, 6).toUpperCase()} • Activa`
                 : "Nueva Comanda"}
             </p>
+            {cuentasMesa > 1 && (
+              <p className="text-[11px] font-semibold text-amber-700 dark:text-amber-400">
+                Esta mesa tiene {cuentasMesa} cuentas abiertas. Se cobran de a una.
+              </p>
+            )}
           </div>
 
           <div className="shrink-0 space-y-1">
@@ -1202,16 +1302,12 @@ export default function ComandasPage() {
             {comandaActiva && (
               <Button
                 variant="outline"
-                onClick={() => {
-                  setMetodoPagoCierre("efectivo");
-                  setEfectivoRecibido(totalEnviado.toString());
-                  setCerrarModalOpen(true);
-                }}
+                onClick={() => abrirCobro(itemsEnviados)}
                 disabled={draftItems.length > 0}
                 className="w-full gap-2 font-semibold text-xs border-emerald-600/40 text-emerald-600 hover:bg-emerald-500/10"
               >
                 <CreditCard className="h-4 w-4" />
-                Cobrar y Liberar Mesa ({formatMoney(totalEnviado)})
+                {tipoPedido === "mesa" ? "Cobrar Mesa" : "Cobrar Pedido"} ({formatMoney(totalEnviado)})
               </Button>
             )}
           </div>
@@ -1318,7 +1414,7 @@ export default function ComandasPage() {
       </Dialog>
 
       {/* Venta cobrada: imprimir como pagada */}
-      <Dialog open={!!ticketPagado} onOpenChange={(v) => !v && setTicketPagado(null)}>
+      <Dialog open={!!ticketPagado} onOpenChange={(v) => !v && !liberandoMesa && cerrarTicketPagado()}>
         <DialogContent className="sm:max-w-sm">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2 text-base font-bold">
@@ -1343,12 +1439,53 @@ export default function ComandasPage() {
               </Button>
             ))}
           </div>
+          {mesaCobrada && (
+            <div className="space-y-2.5 rounded-lg border border-border bg-muted/30 p-3 text-sm">
+              {mesaCobrada.pendientes ? (
+                <>
+                  <p>
+                    La Mesa {mesaCobrada.mesa.numero} aún tiene{" "}
+                    {mesaCobrada.pendientes === 1 ? "otra cuenta" : `${mesaCobrada.pendientes} cuentas`} sin
+                    cobrar. No se puede liberar todavía.
+                  </p>
+                  <Button
+                    size="sm"
+                    className="w-full gap-1.5 font-bold"
+                    onClick={() => cobrarSiguienteCuenta(mesaCobrada.mesa)}
+                  >
+                    <CreditCard className="h-4 w-4" />
+                    Cobrar la siguiente
+                  </Button>
+                </>
+              ) : (
+                <>
+                  <p>
+                    ¿Los clientes ya se fueron? Al liberar la Mesa {mesaCobrada.mesa.numero} quedará
+                    disponible.
+                  </p>
+                  <Button
+                    size="sm"
+                    className="w-full gap-1.5 font-bold"
+                    disabled={liberandoMesa}
+                    onClick={() => confirmarLiberarMesa(mesaCobrada.mesa)}
+                  >
+                    {liberandoMesa ? (
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                    ) : (
+                      <CheckCircle2 className="h-4 w-4" />
+                    )}
+                    Sí, liberar mesa
+                  </Button>
+                </>
+              )}
+            </div>
+          )}
           <DialogFooter>
             <Button asChild variant="ghost" size="sm">
               <Link href="/ventas">Ver en Ventas</Link>
             </Button>
-            <Button size="sm" onClick={() => setTicketPagado(null)}>
-              Listo
+            <Button size="sm" variant="outline" disabled={liberandoMesa} onClick={cerrarTicketPagado}>
+              {mesaCobrada ? "Dejar ocupada" : "Listo"}
             </Button>
           </DialogFooter>
         </DialogContent>

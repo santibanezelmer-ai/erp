@@ -19,6 +19,7 @@ import {
   Martini,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { numeroDeMesa } from "@/lib/mesas";
 import {
   useEstaciones,
   estacionDe,
@@ -110,7 +111,7 @@ export default function CocinaPage() {
         .select("id, numero")
         .eq("negocio_id", negocio.id);
 
-      const mesaMap = new Map((mesasData || []).map((m) => [m.id, m.numero]));
+      const mesaMap = new Map((mesasData || []).map((m) => [m.id, numeroDeMesa(m.numero)]));
       const comandaMesaMap = new Map((coms || []).map((c) => [c.id, c.mesa_id ? mesaMap.get(c.mesa_id) : "Para Llevar"]));
 
       const comandaNotasMap = new Map((coms || []).map((c) => [c.id, c.notas]));

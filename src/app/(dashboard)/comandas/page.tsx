@@ -46,7 +46,7 @@ import {
   type Destino,
   type IdsEstaciones,
 } from "@/lib/estaciones";
-import { cuentasDeMesa, liberarMesa, mantenerOcupadaTrasCobro } from "@/lib/mesas";
+import { cuentasDeMesa, liberarMesa, mantenerOcupadaTrasCobro, prepararMesas } from "@/lib/mesas";
 import { AvancePreparacion } from "@/components/comandas/avance-preparacion";
 import { imprimirTicketTermico, type AnchoTicket, type TicketData } from "@/lib/ticket";
 
@@ -213,7 +213,7 @@ export default function ComandasPage() {
         negocioTelefono: cfg?.telefono || null,
       });
 
-      setMesas(mesasRes.data || []);
+      setMesas(prepararMesas(mesasRes.data || []));
       setProductos(prodsRes.data || []);
       setVariantes(varsRes.data || []);
     } catch (err: any) {
@@ -297,7 +297,7 @@ export default function ComandasPage() {
           if (payload.eventType === "UPDATE") {
             const updatedMesa = payload.new as Mesa;
             setMesas((prev) =>
-              prev.map((m) => (m.id === updatedMesa.id ? updatedMesa : m))
+              prepararMesas(prev.map((m) => (m.id === updatedMesa.id ? updatedMesa : m)))
             );
           }
         }

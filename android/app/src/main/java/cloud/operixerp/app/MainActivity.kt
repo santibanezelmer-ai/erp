@@ -6,17 +6,12 @@ import android.os.Build
 import android.os.Bundle
 import android.view.InputDevice
 import android.view.KeyEvent
-import androidx.activity.ComponentActivity
-import androidx.activity.compose.setContent
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.ui.Modifier
+import com.getcapacitor.BridgeActivity
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
 
-class MainActivity : ComponentActivity() {
+/** Carga Operix en el WebView de Capacitor (server.url en capacitor.config.ts). */
+class MainActivity : BridgeActivity() {
 
     companion object {
         const val DEFAULT_NOTIFICATION_CHANNEL_ID = "operix_notifications"
@@ -30,16 +25,10 @@ class MainActivity : ComponentActivity() {
     private var lastKeyTimestamp = 0L
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        // Los plugins propios se registran antes de que super.onCreate cree el puente
+        registerPlugin(OperixPrinterPlugin::class.java)
         super.onCreate(savedInstanceState)
         createDefaultNotificationChannel()
-
-        setContent {
-            MaterialTheme {
-                Surface(modifier = Modifier.fillMaxSize()) {
-                    Text(text = "Operix ERP Android")
-                }
-            }
-        }
     }
 
     @android.annotation.SuppressLint("RestrictedApi")

@@ -90,7 +90,7 @@ export function imprimirTicketTermico(data: TicketData, anchoMm: 58 | 80 = 80) {
   // esa zona se cuenta desde el borde del papel o desde el primer punto imprimible (p. ej. XP-58,
   // que corta la derecha). El contenido usa solo la franja visible en ambos casos.
   const margenIzquierdoMm = anchoMm === 80 ? 4 : 5;
-  const anchoContenidoMm = anchoMm === 80 ? 66 : 41;
+  const anchoContenidoMm = anchoMm === 80 ? 66 : 38;
 
   const printWindow = window.open("", "_blank", "width=400,height=600");
   if (!printWindow) {

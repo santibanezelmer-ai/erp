@@ -49,6 +49,7 @@ export const PLANES: PlanConfig[] = [
       "Catálogo digital público con pedidos por WhatsApp",
       "Gestión de Clientes y Fiados (Créditos)",
       "Comandas de cocina y mesas (Restaurantes)",
+      "Reservas de mesas (Restaurantes)",
       "Soporte prioritario",
     ],
     precios: {

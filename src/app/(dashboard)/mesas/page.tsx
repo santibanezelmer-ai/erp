@@ -25,9 +25,11 @@ import {
   Bell,
   Flame,
   ArrowRight,
+  Pencil,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { numeroDeMesa, prepararMesas } from "@/lib/mesas";
+import { EditorAreasDialog } from "@/components/mesas/editor-areas-dialog";
 import { LiberarMesaDialog } from "@/components/mesas/liberar-mesa-dialog";
 import { useEstaciones, resumenPreparacion, NOMBRE_ESTACION, type ItemPreparacion } from "@/lib/estaciones";
 
@@ -67,6 +69,7 @@ export default function MesasPage() {
   const [modalAreaOpen, setModalAreaOpen] = useState(false);
   const [nombreArea, setNombreArea] = useState("");
   const [guardandoArea, setGuardandoArea] = useState(false);
+  const [editorAreasOpen, setEditorAreasOpen] = useState(false);
 
   const fetchData = async () => {
     if (!negocio?.id) return;
@@ -271,7 +274,11 @@ export default function MesasPage() {
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <Button variant="outline" size="sm" onClick={() => setEditorAreasOpen(true)} className="gap-1.5 text-xs">
+            <Pencil className="h-3.5 w-3.5" />
+            Editar Áreas
+          </Button>
           <Button variant="outline" size="sm" onClick={() => setModalAreaOpen(true)} className="text-xs">
             + Nueva Área
           </Button>
@@ -479,6 +486,22 @@ export default function MesasPage() {
             setMesas((prev) => prev.map((m) => (m.id === id ? { ...m, estado: "libre" } : m)));
             setComandasActivas((prev) => prev.filter((c) => c.mesa_id !== id));
             fetchData();
+          }}
+        />
+      )}
+
+      {editorAreasOpen && negocio?.id && (
+        <EditorAreasDialog
+          negocioId={negocio.id}
+          areas={areas}
+          mesas={mesas}
+          alCerrar={() => setEditorAreasOpen(false)}
+          alCambiar={fetchData}
+          alEliminar={(id) => {
+            const restantes = areas.filter((a) => a.id !== id);
+            setAreas(restantes);
+            if (areaSeleccionada === id) setAreaSeleccionada("todas");
+            if (areaIdMesa === id) setAreaIdMesa(restantes[0]?.id ?? "");
           }}
         />
       )}

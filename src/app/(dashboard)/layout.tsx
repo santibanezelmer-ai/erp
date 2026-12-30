@@ -39,6 +39,7 @@ import {
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Logo } from "@/components/Logo";
+import { ConfigImpresion } from "@/components/impresion/config-impresion";
 
 function DashboardContent({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
@@ -376,6 +377,8 @@ function DashboardContent({ children }: { children: React.ReactNode }) {
           </button>
         </nav>
       </div>
+
+      <ConfigImpresion />
     </div>
   );
 }

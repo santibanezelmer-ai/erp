@@ -59,6 +59,7 @@ export async function updateSession(request: NextRequest) {
       request.nextUrl.pathname.startsWith("/api/recuperacion/webhook-resend") ||
       request.nextUrl.pathname.startsWith("/api/recuperacion/unsubscribe") ||
       request.nextUrl.pathname.startsWith("/api/recuperacion/click") ||
+      request.nextUrl.pathname === "/impresion-directa" || // Solo marca el equipo; no muestra datos
       request.nextUrl.pathname === "/" ||
       request.nextUrl.pathname.startsWith("/_next") ||
       request.nextUrl.pathname.includes(".");

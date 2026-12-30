@@ -17,6 +17,7 @@ import {
   Flame,
   Bell,
   Martini,
+  Maximize2,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { numeroDeMesa } from "@/lib/mesas";
@@ -30,6 +31,7 @@ import {
   type IdsEstaciones,
 } from "@/lib/estaciones";
 import { AvancePreparacion } from "@/components/comandas/avance-preparacion";
+import { PantallaCompleta } from "@/components/cocina/pantalla-completa";
 
 type ComandaItem = Database["public"]["Tables"]["comanda_items"]["Row"];
 type Mesa = Database["public"]["Tables"]["mesas"]["Row"];
@@ -71,6 +73,13 @@ export default function CocinaPage() {
     try {
       localStorage.setItem(CLAVE_ESTACION, nueva);
     } catch {}
+  };
+  const [ampliada, setAmpliada] = useState(false);
+
+  const ampliar = () => {
+    setAmpliada(true);
+    // Donde no existe (iPhone) igual se ocupa toda la ventana del navegador
+    document.documentElement.requestFullscreen?.().catch(() => {});
   };
   const [actualizandoItemId, setActualizandoItemId] = useState<string | null>(null);
 
@@ -290,6 +299,17 @@ export default function CocinaPage() {
 
   const IconoEstacion = ICONO_ESTACION[estacion];
 
+  const avisoAmpliada =
+    estadoEstaciones === "error"
+      ? "No se pudieron cargar las estaciones. Reintentando..."
+      : estacion === "bar" && estadoEstaciones === "sin_migrar"
+        ? "Bar aún no está activado"
+        : itemsEstacion.length > 0
+          ? null
+          : loading || estadoEstaciones === "cargando"
+            ? "Cargando pedidos..."
+            : `${NOMBRE_ESTACION[estacion]} al día`;
+
   // Datos comunes de la tarjeta en las tres columnas
   const renderTarjeta = (
     item: ItemConMesa,
@@ -339,6 +359,24 @@ export default function CocinaPage() {
 
   return (
     <div className="space-y-6">
+      {ampliada && (
+        <PantallaCompleta
+          estacion={estacion}
+          onEstacion={elegirEstacion}
+          porHacer={porHacer}
+          pendientes={pendientes}
+          enPreparacion={enPreparacion}
+          listos={listos}
+          todos={items}
+          ids={idsEstaciones}
+          aviso={avisoAmpliada}
+          actualizandoId={actualizandoItemId}
+          onCambiar={cambiarEstadoItem}
+          onActualizar={fetchCocina}
+          onSalir={() => setAmpliada(false)}
+        />
+      )}
+
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold tracking-tight flex items-center gap-2">
@@ -350,7 +388,7 @@ export default function CocinaPage() {
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <Button
             variant="outline"
             size="sm"
@@ -366,6 +404,10 @@ export default function CocinaPage() {
           <Button variant="outline" size="sm" onClick={fetchCocina} className="gap-1.5 text-xs">
             <RefreshCw className="h-3.5 w-3.5" />
             Actualizar
+          </Button>
+          <Button size="sm" onClick={ampliar} className="gap-1.5 text-xs">
+            <Maximize2 className="h-3.5 w-3.5" />
+            Pantalla completa
           </Button>
         </div>
       </div>

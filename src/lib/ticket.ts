@@ -70,16 +70,14 @@ export interface TicketData {
  * Imprime un ticket térmico estándar de 58mm / 80mm directamente a la impresora de punto de venta
  */
 export function imprimirTicketTermico(data: TicketData, anchoMm: 58 | 80 = 80) {
-  const fechaStr = data.fecha
-    ? new Date(data.fecha).toLocaleString("es-CL", {
-        day: "2-digit",
-        month: "2-digit",
-        year: "numeric",
-        hour: "2-digit",
-        minute: "2-digit",
-        second: "2-digit",
-      })
-    : new Date().toLocaleString("es-CL");
+  const fechaStr = (data.fecha ? new Date(data.fecha) : new Date()).toLocaleString("es-CL", {
+    day: "2-digit",
+    month: "2-digit",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  });
 
   const esDteOficial = Boolean(data.dteFolio && Number(data.dteFolio) > 0);
   const tipoDteNum = Number(data.dteTipo || 39);
@@ -87,6 +85,12 @@ export function imprimirTicketTermico(data: TicketData, anchoMm: 58 | 80 = 80) {
   const ivaEstimado = Math.round(data.total - data.total / 1.19);
   const rutEmisor = data.negocioRut || "76.000.000-0";
   const qrSvg = esDteOficial && data.dtePdfUrl ? generarQRCodeSvg(data.dtePdfUrl, 115) : "";
+
+  // Las térmicas imprimen solo 72mm (papel de 80mm) o 48mm (papel de 58mm). Según el controlador,
+  // esa zona se cuenta desde el borde del papel o desde el primer punto imprimible (p. ej. XP-58,
+  // que corta la derecha). El contenido usa solo la franja visible en ambos casos.
+  const margenIzquierdoMm = anchoMm === 80 ? 4 : 5;
+  const anchoContenidoMm = anchoMm === 80 ? 66 : 38;
 
   const printWindow = window.open("", "_blank", "width=400,height=600");
   if (!printWindow) {
@@ -100,8 +104,8 @@ export function imprimirTicketTermico(data: TicketData, anchoMm: 58 | 80 = 80) {
       <div style="display: flex; justify-content: space-between; margin-bottom: 3px; font-size: 11px;">
         <div style="flex: 1; padding-right: 6px;">
           <div style="font-weight: 600;">${item.nombre}</div>
-          ${item.nota ? `<div style="font-size: 9px; font-style: italic; color: #555;">(${item.nota})</div>` : ""}
-          <div style="font-size: 10px; color: #444;">${item.qty} x ${formatMoney(item.precio)}</div>
+          ${item.nota ? `<div style="font-size: 10px; font-style: italic;">(${item.nota})</div>` : ""}
+          <div style="font-size: 10px;">${item.qty} x ${formatMoney(item.precio)}</div>
         </div>
         <div style="text-align: right; font-weight: 600; white-space: nowrap;">
           ${formatMoney(item.subtotal)}
@@ -117,22 +121,21 @@ export function imprimirTicketTermico(data: TicketData, anchoMm: 58 | 80 = 80) {
       <head>
         <meta charset="utf-8" />
         <title>${esDteOficial ? `${dteNombre} N° ${data.dteFolio}` : `Ticket #${data.folio}`}</title>
+        <style id="tamano-papel">
+          @page { margin: 0; size: ${anchoMm}mm 297mm; }
+        </style>
         <style>
-          @page {
-            margin: 0;
-            size: ${anchoMm}mm auto;
-          }
           body {
-            font-family: 'Courier New', Courier, monospace, system-ui, sans-serif;
+            font-family: Arial, Helvetica, sans-serif;
             font-size: 11px;
             line-height: 1.25;
             margin: 0;
-            padding: 8px 10px;
+            padding: 2mm 0 2mm ${margenIzquierdoMm}mm;
             color: #000;
             background: #fff;
-            width: ${anchoMm}mm;
-            max-width: 100%;
-            box-sizing: border-box;
+            width: ${anchoContenidoMm}mm;
+            box-sizing: content-box;
+            overflow-wrap: anywhere;
           }
           .text-center { text-align: center; }
           .text-right { text-align: right; }
@@ -156,6 +159,10 @@ export function imprimirTicketTermico(data: TicketData, anchoMm: 58 | 80 = 80) {
             justify-content: space-between;
             margin-bottom: 2px;
             font-size: 11px;
+          }
+          .totals-row span + span {
+            white-space: nowrap;
+            padding-left: 6px;
           }
           .grand-total {
             font-size: 14px;
@@ -183,14 +190,12 @@ export function imprimirTicketTermico(data: TicketData, anchoMm: 58 | 80 = 80) {
             font-weight: 900;
           }
           .ticket-interno-box {
-            border: 1px dashed #555;
+            border: 1px dashed #000;
             padding: 6px 4px;
             text-align: center;
             margin: 6px 0 4px 0;
-            background: #fbfbfb;
           }
           @media print {
-            body { padding: 4px; }
             .no-print { display: none; }
           }
         </style>
@@ -203,7 +208,7 @@ export function imprimirTicketTermico(data: TicketData, anchoMm: 58 | 80 = 80) {
               : ""
           }
           <div class="title">${data.negocioNombre}</div>
-          ${data.negocioGiro ? `<div style="font-size: 10px; color: #222;">${data.negocioGiro}</div>` : ""}
+          ${data.negocioGiro ? `<div style="font-size: 10px;">${data.negocioGiro}</div>` : ""}
           ${!esDteOficial && data.negocioRut ? `<div>RUT: ${data.negocioRut}</div>` : ""}
           ${data.sucursalNombre ? `<div>Sucursal: ${data.sucursalNombre}</div>` : ""}
           ${data.negocioDireccion ? `<div>${data.negocioDireccion}</div>` : ""}
@@ -219,14 +224,14 @@ export function imprimirTicketTermico(data: TicketData, anchoMm: 58 | 80 = 80) {
             <div class="sii-tipo">${dteNombre}</div>
             <div class="sii-folio">N° ${data.dteFolio}</div>
           </div>
-          <div class="text-center" style="font-size: 9px; font-weight: bold; margin-bottom: 6px;">
+          <div class="text-center" style="font-size: 10px; font-weight: bold; margin-bottom: 6px;">
             S.I.I. - ${data.negocioComuna ? data.negocioComuna.toUpperCase() : "SANTIAGO"}
           </div>
         `
             : `
           <div class="ticket-interno-box">
             <div style="font-size: 11px; font-weight: 800; letter-spacing: 0.5px;">COMPROBANTE DE VENTA INTERNO</div>
-            <div style="font-size: 8px; color: #555; margin-top: 1px;">DOCUMENTO NO VÁLIDO COMO BOLETA NI FACTURA</div>
+            <div style="font-size: 10px; margin-top: 1px;">DOCUMENTO NO VÁLIDO COMO BOLETA NI FACTURA</div>
             <div style="font-size: 10px; font-weight: 700; margin-top: 3px;">TICKET N° #${data.folio}</div>
           </div>
         `
@@ -259,7 +264,7 @@ export function imprimirTicketTermico(data: TicketData, anchoMm: 58 | 80 = 80) {
           ${
             data.descuento && data.descuento > 0
               ? `
-            <div class="totals-row" style="color: #444;">
+            <div class="totals-row">
               <span>Descuento:</span>
               <span>-${formatMoney(data.descuento)}</span>
             </div>
@@ -273,7 +278,7 @@ export function imprimirTicketTermico(data: TicketData, anchoMm: 58 | 80 = 80) {
           ${
             esDteOficial && tipoDteNum === 39
               ? `
-            <div class="totals-row" style="font-size: 10px; color: #444; margin-top: 1px;">
+            <div class="totals-row" style="font-size: 10px; margin-top: 1px;">
               <span>(El IVA de esta boleta es: ${formatMoney(ivaEstimado)})</span>
             </div>
           `
@@ -310,30 +315,30 @@ export function imprimirTicketTermico(data: TicketData, anchoMm: 58 | 80 = 80) {
               ? `
             <div style="text-align: center; margin: 8px 0;">
               ${qrSvg}
-              <div style="font-size: 8px; font-weight: bold; margin-top: 3px;">
+              <div style="font-size: 10px; font-weight: bold; margin-top: 3px;">
                 Escanee el código QR para ver / validar documento oficial en el SII
               </div>
             </div>
             `
               : ""
           }
-          <div style="border: 1px solid #000; padding: 5px 4px; text-align: center; margin-top: 6px; font-size: 8.5px; line-height: 1.3;">
+          <div style="border: 1px solid #000; padding: 5px 4px; text-align: center; margin-top: 6px; font-size: 10px; line-height: 1.3;">
             <div style="font-weight: 800; text-transform: uppercase;">Documento Tributario Electrónico</div>
-            <div style="font-size: 8px; margin-top: 1px;">Emitido vía Portal eBoleta SII · Res. N° 80 de 2014</div>
-            <div style="font-size: 8px; font-weight: 700;">Folio Autorizado N° ${data.dteFolio} · Verifique en www.sii.cl</div>
+            <div style="font-size: 10px; margin-top: 1px;">Emitido vía Portal eBoleta SII · Res. N° 80 de 2014</div>
+            <div style="font-size: 10px; font-weight: 700;">Folio Autorizado N° ${data.dteFolio} · Verifique en www.sii.cl</div>
           </div>
           <div class="text-center" style="margin-top: 6px; font-size: 10px; font-weight: 600;">
             ${data.mensajePie || "¡Gracias por su compra!"}
           </div>
-          <div class="text-center" style="font-size: 8px; color: #666; margin-top: 2px;">
+          <div class="text-center" style="font-size: 10px; margin-top: 2px;">
             Operix ERP · Facturación eBoleta SII
           </div>
         `
             : `
-          <div class="text-center" style="margin-top: 8px; font-size: 10px; color: #333;">
+          <div class="text-center" style="margin-top: 8px; font-size: 10px;">
             <div>${data.mensajePie || "¡Gracias por su preferencia!"}</div>
-            <div style="font-size: 9px; margin-top: 4px; color: #666; font-weight: 600;">Comprobante de uso interno — no válido como boleta ni factura</div>
-            <div style="font-size: 8px; margin-top: 2px; color: #888;">Operix ERP · Sistema de Punto de Venta</div>
+            <div style="font-size: 10px; margin-top: 4px; font-weight: 600;">Comprobante de uso interno — no válido como boleta ni factura</div>
+            <div style="font-size: 10px; margin-top: 2px;">Operix ERP · Sistema de Punto de Venta</div>
           </div>
         `
         }
@@ -341,6 +346,12 @@ export function imprimirTicketTermico(data: TicketData, anchoMm: 58 | 80 = 80) {
         <script>
           window.onload = function() {
             setTimeout(function() {
+              // "80mm auto" no es válido en @page: se fija el alto real del ticket en mm.
+              // El alto nunca es menor que el ancho para que el navegador no gire la hoja.
+              var altoMm = Math.ceil(document.body.getBoundingClientRect().height * 25.4 / 96) + 2;
+              altoMm = Math.max(altoMm, ${anchoMm + 1});
+              document.getElementById("tamano-papel").textContent =
+                "@page { margin: 0; size: ${anchoMm}mm " + altoMm + "mm; }";
               window.print();
               window.onafterprint = function() { window.close(); };
             }, 250);

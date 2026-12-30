@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { useTenant } from "@/contexts/tenant-context";
 import { createClient } from "@/lib/supabase/client";
+import { filtroVentasSucursal } from "@/lib/sucursal";
 import { formatMoney } from "@/lib/format";
 import type { Database } from "@/types/database.types";
 import { Button } from "@/components/ui/button";
@@ -29,7 +30,7 @@ type CajaSesion = Database["public"]["Tables"]["caja_sesiones"]["Row"];
 type MovimientoFlujo = Database["public"]["Tables"]["flujo_caja"]["Row"];
 
 export default function CajaPage() {
-  const { negocio, sucursalActiva, user } = useTenant();
+  const { negocio, sucursalActiva, sucursales, user } = useTenant();
   const [sesionActiva, setSesionActiva] = useState<CajaSesion | null>(null);
   const [historialSesiones, setHistorialSesiones] = useState<CajaSesion[]>([]);
   const [movimientos, setMovimientos] = useState<MovimientoFlujo[]>([]);
@@ -89,7 +90,7 @@ export default function CajaPage() {
           .gte("created_at", activa.abierta_at);
 
         if (sucursalActiva?.id) {
-          qVentas = qVentas.eq("sucursal_id", sucursalActiva.id);
+          qVentas = qVentas.or(filtroVentasSucursal(sucursalActiva.id, sucursales.length));
         }
 
         const { data: vts } = await qVentas;
@@ -132,7 +133,7 @@ export default function CajaPage() {
 
   useEffect(() => {
     fetchCajaData();
-  }, [negocio?.id, sucursalActiva?.id]);
+  }, [negocio?.id, sucursalActiva?.id, sucursales.length]);
 
   // Cálculos de saldo de gaveta
   const sumaIngresosManuales = movimientos

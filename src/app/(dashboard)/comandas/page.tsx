@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState, useRef } from "react";
+import Link from "next/link";
 import { useTenant } from "@/contexts/tenant-context";
 import { createClient } from "@/lib/supabase/client";
 import { formatMoney } from "@/lib/format";
@@ -35,7 +36,7 @@ import {
   CheckCheck,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { imprimirTicketTermico, type AnchoTicket } from "@/lib/ticket";
+import { imprimirTicketTermico, type AnchoTicket, type TicketData } from "@/lib/ticket";
 
 type Mesa = Database["public"]["Tables"]["mesas"]["Row"];
 type Producto = Database["public"]["Tables"]["productos"]["Row"];
@@ -53,7 +54,7 @@ interface ItemDraft {
 }
 
 export default function ComandasPage() {
-  const { negocio, profile } = useTenant();
+  const { negocio, profile, sucursalActiva } = useTenant();
   const [mesas, setMesas] = useState<Mesa[]>([]);
   const [productos, setProductos] = useState<Producto[]>([]);
   const [variantes, setVariantes] = useState<Variante[]>([]);
@@ -92,6 +93,9 @@ export default function ComandasPage() {
   const [metodoPagoCierre, setMetodoPagoCierre] = useState<"efectivo" | "debito" | "credito" | "transferencia">("efectivo");
   const [efectivoRecibido, setEfectivoRecibido] = useState("");
   const [cerrandoComanda, setCerrandoComanda] = useState(false);
+  // Venta recién cobrada, lista para imprimir como pagada
+  const [ticketPagado, setTicketPagado] = useState<TicketData | null>(null);
+  const [datosNegocio, setDatosNegocio] = useState<Partial<TicketData>>({});
 
   // Estados de entrega e interactividad en tiempo real
   const [actualizandoItemId, setActualizandoItemId] = useState<string | null>(null);
@@ -148,7 +152,7 @@ export default function ComandasPage() {
     const supabase = createClient();
 
     try {
-      const [mesasRes, prodsRes, varsRes] = await Promise.all([
+      const [mesasRes, prodsRes, varsRes, cfgRes] = await Promise.all([
         supabase
           .from("mesas")
           .select("*")
@@ -166,7 +170,25 @@ export default function ComandasPage() {
           .eq("negocio_id", negocio.id)
           .eq("activo", true)
           .order("nombre", { ascending: true }),
+        supabase
+          .from("configuracion")
+          .select("libredte_config, rut, business_name, direccion, telefono")
+          .eq("negocio_id", negocio.id)
+          .maybeSingle(),
       ]);
+
+      // Mismos datos de encabezado que usa el ticket de Ventas
+      const cfg = cfgRes.data;
+      const fiscal = (cfg?.libredte_config as Record<string, any> | null) || {};
+      setDatosNegocio({
+        negocioNombre: fiscal.razonSocial || cfg?.business_name || negocio.nombre,
+        negocioRut: fiscal.rutEmisor || cfg?.rut || negocio.rut || null,
+        negocioGiro: fiscal.giro || null,
+        negocioDireccion: fiscal.direccion || cfg?.direccion || negocio.direccion || null,
+        negocioComuna: fiscal.comuna || null,
+        negocioCiudad: fiscal.ciudad || null,
+        negocioTelefono: cfg?.telefono || null,
+      });
 
       setMesas(mesasRes.data || []);
       setProductos(prodsRes.data || []);
@@ -636,15 +658,42 @@ export default function ComandasPage() {
         _comanda_id: comandaActiva.id,
         _pago: metodoPagoCierre,
         _efectivo_rec: metodoPagoCierre === "efectivo" && efectivoRecibido ? Number(efectivoRecibido) : null,
-        _sucursal_id: null,
+        _sucursal_id: sucursalActiva?.id || null,
       });
 
       if (error) throw error;
 
       if (data?.ya_cobrada) {
-        toast.info(data.mensaje || "La comanda ya había sido cobrada exitosamente.");
+        toast.info("Esta comanda ya estaba cobrada. Puedes imprimir el ticket desde Ventas.");
       } else {
         toast.success("¡Comanda cobrada y cerrada exitosamente!");
+        const total = Number(data?.total ?? totalComanda);
+        const recibido = metodoPagoCierre === "efectivo" ? Number(efectivoRecibido) : null;
+        setTicketPagado({
+          negocioNombre: negocio.nombre || "Restaurante",
+          ...datosNegocio,
+          sucursalNombre: sucursalActiva?.nombre || null,
+          logoUrl: negocio.logo_url || (negocio.perfil?.startsWith("http") ? negocio.perfil : null),
+          folio: String(data?.venta_id || comandaActiva.id).slice(0, 8).toUpperCase(),
+          fecha: new Date(),
+          cajero: profile?.nombre || null,
+          mesa: mesaSeleccionada ? `Mesa #${mesaSeleccionada.numero}` : "Para Llevar",
+          items: itemsEnviados
+            .filter((i) => i.estado !== "cancelado")
+            .map((i) => ({
+              nombre: i.nombre,
+              qty: i.qty,
+              precio: Number(i.precio),
+              subtotal: i.qty * Number(i.precio),
+              nota: i.notas,
+            })),
+          subtotal: total,
+          total,
+          metodoPago: metodoPagoCierre,
+          efectivoRecibido: recibido,
+          vuelto: recibido == null ? null : Math.max(0, recibido - total),
+          sello: "PAGADO",
+        });
       }
 
       setCerrarModalOpen(false);
@@ -1219,6 +1268,43 @@ export default function ComandasPage() {
             </Button>
             <Button size="sm" onClick={guardarNota}>
               Guardar Nota
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Venta cobrada: imprimir como pagada */}
+      <Dialog open={!!ticketPagado} onOpenChange={(v) => !v && setTicketPagado(null)}>
+        <DialogContent className="sm:max-w-sm">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-base font-bold">
+              <CheckCircle2 className="h-5 w-5 text-emerald-600" />
+              {ticketPagado?.mesa} pagada
+            </DialogTitle>
+            <DialogDescription className="text-xs">
+              Venta #{ticketPagado?.folio} por {formatMoney(ticketPagado?.total ?? 0)}, guardada en Ventas.
+              {ticketPagado?.vuelto ? ` Vuelto: ${formatMoney(ticketPagado.vuelto)}.` : ""}
+            </DialogDescription>
+          </DialogHeader>
+          <div className="grid grid-cols-2 gap-2 py-2">
+            {([58, 80] as const).map((ancho) => (
+              <Button
+                key={ancho}
+                variant="outline"
+                onClick={() => ticketPagado && imprimirTicketTermico(ticketPagado, ancho)}
+                className="gap-1.5 text-xs font-semibold"
+              >
+                <Printer className="h-3.5 w-3.5 text-primary" />
+                Imprimir {ancho}mm
+              </Button>
+            ))}
+          </div>
+          <DialogFooter>
+            <Button asChild variant="ghost" size="sm">
+              <Link href="/ventas">Ver en Ventas</Link>
+            </Button>
+            <Button size="sm" onClick={() => setTicketPagado(null)}>
+              Listo
             </Button>
           </DialogFooter>
         </DialogContent>

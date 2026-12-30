@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useTenant } from "@/contexts/tenant-context";
 import { createClient } from "@/lib/supabase/client";
+import { filtroVentasSucursal } from "@/lib/sucursal";
 import { formatMoney } from "@/lib/format";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -19,7 +20,7 @@ import {
 } from "lucide-react";
 
 export default function DashboardPage() {
-  const { negocio, sucursalActiva } = useTenant();
+  const { negocio, sucursalActiva, sucursales } = useTenant();
   const [loading, setLoading] = useState(true);
   const [ventasHoy, setVentasHoy] = useState(0);
   const [totalMontoHoy, setTotalMontoHoy] = useState(0);
@@ -47,7 +48,7 @@ export default function DashboardPage() {
           .gte("created_at", todayIso);
 
         if (sucursalActiva?.id) {
-          queryVentas = queryVentas.eq("sucursal_id", sucursalActiva.id);
+          queryVentas = queryVentas.or(filtroVentasSucursal(sucursalActiva.id, sucursales.length));
         }
 
         const { data: ventas } = await queryVentas;
@@ -65,7 +66,7 @@ export default function DashboardPage() {
           .limit(5);
 
         if (sucursalActiva?.id) {
-          queryUltimas = queryUltimas.eq("sucursal_id", sucursalActiva.id);
+          queryUltimas = queryUltimas.or(filtroVentasSucursal(sucursalActiva.id, sucursales.length));
         }
 
         const { data: ultimas } = await queryUltimas;
@@ -96,7 +97,7 @@ export default function DashboardPage() {
     };
 
     fetchKPIs();
-  }, [negocio?.id, sucursalActiva?.id]);
+  }, [negocio?.id, sucursalActiva?.id, sucursales.length]);
 
   return (
     <div className="space-y-6">

@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { useTenant } from "@/contexts/tenant-context";
 import { createClient } from "@/lib/supabase/client";
+import { filtroVentasSucursal } from "@/lib/sucursal";
 import { formatMoney } from "@/lib/format";
 import type { Database } from "@/types/database.types";
 import { Button } from "@/components/ui/button";
@@ -39,7 +40,7 @@ type Venta = Database["public"]["Tables"]["ventas"]["Row"];
 type DetalleVenta = Database["public"]["Tables"]["detalle_ventas"]["Row"];
 
 export default function VentasPage() {
-  const { negocio, sucursalActiva } = useTenant();
+  const { negocio, sucursalActiva, sucursales } = useTenant();
   const [ventas, setVentas] = useState<Venta[]>([]);
   const [loading, setLoading] = useState(true);
   const [busqueda, setBusqueda] = useState("");
@@ -67,7 +68,7 @@ export default function VentasPage() {
             .order("created_at", { ascending: false })
             .limit(100);
           if (sucursalActiva?.id) {
-            q = q.eq("sucursal_id", sucursalActiva.id);
+            q = q.or(filtroVentasSucursal(sucursalActiva.id, sucursales.length));
           }
           return q;
         })(),
@@ -100,7 +101,7 @@ export default function VentasPage() {
 
   useEffect(() => {
     fetchVentas();
-  }, [negocio?.id, sucursalActiva?.id]);
+  }, [negocio?.id, sucursalActiva?.id, sucursales.length]);
 
   const verDetalle = async (venta: Venta) => {
     setVentaSeleccionada(venta);
@@ -243,6 +244,9 @@ export default function VentasPage() {
     toast.success("Archivo Excel de ventas generado");
   };
 
+  const vueltoDe = (v: Venta) =>
+    v.efectivo_rec == null ? null : Math.max(0, Number(v.efectivo_rec) - Number(v.total || 0));
+
   const handleImprimirTicketModal = (ancho: 58 | 80 = 80) => {
     if (!ventaSeleccionada || !negocio) return;
     const esDte = Boolean(ventaSeleccionada.dte_folio);
@@ -269,7 +273,14 @@ export default function VentasPage() {
         descuento: Number(ventaSeleccionada.descuento || 0),
         total: Number(ventaSeleccionada.total || 0),
         metodoPago: ventaSeleccionada.pago || "efectivo",
-        efectivoRecibido: (ventaSeleccionada as any).efectivo_rec || null,
+        efectivoRecibido: ventaSeleccionada.efectivo_rec,
+        vuelto: vueltoDe(ventaSeleccionada),
+        sello:
+          ventaSeleccionada.estado === "anulada"
+            ? "ANULADA"
+            : ventaSeleccionada.pago === "fiado"
+            ? null
+            : "PAGADO",
         dteTipo: ventaSeleccionada.dte_tipo || (esDte ? 39 : null),
         dteFolio: ventaSeleccionada.dte_folio,
         dteEsOficial: esDte,
@@ -304,7 +315,8 @@ export default function VentasPage() {
       descuento: Number(ventaSeleccionada.descuento || 0),
       total: Number(ventaSeleccionada.total || 0),
       metodoPago: ventaSeleccionada.pago || "efectivo",
-      efectivoRecibido: (ventaSeleccionada as any).efectivo_rec || null,
+      efectivoRecibido: ventaSeleccionada.efectivo_rec,
+      vuelto: vueltoDe(ventaSeleccionada),
       dteTipo: ventaSeleccionada.dte_tipo || (esDte ? 39 : null),
       dteFolio: ventaSeleccionada.dte_folio,
       dteEsOficial: esDte,

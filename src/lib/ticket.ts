@@ -58,6 +58,8 @@ export interface TicketData {
   vuelto?: number | null;
   mensajePie?: string;
   mesa?: string | null;
+  /** Sello destacado bajo el total */
+  sello?: "PAGADO" | "ANULADA" | null;
   // Propiedades Fiscales Oficiales (SII Chile)
   dteTipo?: number | null; // 39: Boleta Electrónica, 33: Factura Electrónica
   dteFolio?: number | string | null;
@@ -299,6 +301,7 @@ export function imprimirTicketTermico(data: TicketData, anchoElegido?: AnchoTick
             <span>TOTAL:</span>
             <span>${formatMoney(data.total)}</span>
           </div>
+          ${data.sello ? `<div class="sii-box" style="font-size: 14px; letter-spacing: 1px;">${data.sello}</div>` : ""}
           ${
             esDteOficial && tipoDteNum === 39
               ? `

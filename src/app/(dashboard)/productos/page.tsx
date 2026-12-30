@@ -46,6 +46,7 @@ import {
   Info,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { prepararFoto } from "@/lib/imagen";
 import { useEstaciones, estacionDe, destinoDeProducto, NOMBRE_ESTACION, type Destino } from "@/lib/estaciones";
 import { BarcodeScanner } from "@/components/BarcodeScanner";
 import {
@@ -398,17 +399,20 @@ export default function ProductosPage() {
   };
 
   const handleSubirImagen = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file || !negocio?.id) return;
-
-    if (file.size > 5 * 1024 * 1024) {
-      toast.error("La imagen debe pesar menos de 5 MB");
-      return;
-    }
+    const original = e.target.files?.[0];
+    // Permite volver a elegir la misma foto si algo falla
+    e.target.value = "";
+    if (!original || !negocio?.id) return;
 
     setSubiendoImagen(true);
     const supabase = createClient();
     try {
+      const file = await prepararFoto(original);
+      if (file.size > 5 * 1024 * 1024) {
+        toast.error("La imagen debe pesar menos de 5 MB");
+        return;
+      }
+
       const ext = file.name.split(".").pop()?.toLowerCase() || "jpg";
       const filePath = `${negocio.id}/productos/prod-${Date.now()}.${ext}`;
 
@@ -433,7 +437,6 @@ export default function ProductosPage() {
       toast.error(err.message || "Error al subir la imagen");
     } finally {
       setSubiendoImagen(false);
-      e.target.value = "";
     }
   };
 
@@ -1492,6 +1495,20 @@ export default function ProductosPage() {
                     </div>
 
                     <div className="flex-1 space-y-2 min-w-0">
+                      {/* Solo en celulares y tablets: en computador "capture" no abre la cámara */}
+                      <label className="hidden [@media(pointer:coarse)]:inline-flex items-center justify-center gap-1.5 w-full h-9 px-3 rounded-lg text-xs font-semibold bg-primary hover:bg-primary/90 text-primary-foreground transition-colors cursor-pointer">
+                        <Camera className="h-4 w-4" />
+                        <span>{subiendoImagen ? "Subiendo..." : "Tomar Foto"}</span>
+                        <input
+                          type="file"
+                          accept="image/*"
+                          capture="environment"
+                          onChange={handleSubirImagen}
+                          disabled={subiendoImagen || saving}
+                          className="hidden"
+                        />
+                      </label>
+
                       <label className="inline-flex items-center justify-center gap-1.5 w-full h-8 px-3 rounded-lg text-xs font-semibold bg-muted hover:bg-muted/80 text-foreground border border-border transition-colors cursor-pointer">
                         <UploadCloud className="h-3.5 w-3.5 text-primary" />
                         <span>{subiendoImagen ? "Subiendo..." : "Subir Foto..."}</span>

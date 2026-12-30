@@ -88,6 +88,9 @@ export function imprimirTicketTermico(data: TicketData, anchoMm: 58 | 80 = 80) {
   const rutEmisor = data.negocioRut || "76.000.000-0";
   const qrSvg = esDteOficial && data.dtePdfUrl ? generarQRCodeSvg(data.dtePdfUrl, 115) : "";
 
+  // Zona imprimible habitual: 72mm en papel de 80mm y 48mm en papel de 58mm
+  const margenLateralMm = anchoMm === 80 ? 4 : 5;
+
   const printWindow = window.open("", "_blank", "width=400,height=600");
   if (!printWindow) {
     alert("Por favor habilita las ventanas emergentes (pop-ups) para imprimir el ticket.");
@@ -117,22 +120,21 @@ export function imprimirTicketTermico(data: TicketData, anchoMm: 58 | 80 = 80) {
       <head>
         <meta charset="utf-8" />
         <title>${esDteOficial ? `${dteNombre} N° ${data.dteFolio}` : `Ticket #${data.folio}`}</title>
+        <style id="tamano-papel">
+          @page { margin: 0; size: ${anchoMm}mm 297mm; }
+        </style>
         <style>
-          @page {
-            margin: 0;
-            size: ${anchoMm}mm auto;
-          }
           body {
             font-family: 'Courier New', Courier, monospace, system-ui, sans-serif;
             font-size: 11px;
             line-height: 1.25;
             margin: 0;
-            padding: 8px 10px;
+            padding: 2mm ${margenLateralMm}mm;
             color: #000;
             background: #fff;
             width: ${anchoMm}mm;
-            max-width: 100%;
             box-sizing: border-box;
+            overflow-wrap: anywhere;
           }
           .text-center { text-align: center; }
           .text-right { text-align: right; }
@@ -156,6 +158,10 @@ export function imprimirTicketTermico(data: TicketData, anchoMm: 58 | 80 = 80) {
             justify-content: space-between;
             margin-bottom: 2px;
             font-size: 11px;
+          }
+          .totals-row span + span {
+            white-space: nowrap;
+            padding-left: 6px;
           }
           .grand-total {
             font-size: 14px;
@@ -190,7 +196,6 @@ export function imprimirTicketTermico(data: TicketData, anchoMm: 58 | 80 = 80) {
             background: #fbfbfb;
           }
           @media print {
-            body { padding: 4px; }
             .no-print { display: none; }
           }
         </style>
@@ -341,6 +346,12 @@ export function imprimirTicketTermico(data: TicketData, anchoMm: 58 | 80 = 80) {
         <script>
           window.onload = function() {
             setTimeout(function() {
+              // "80mm auto" no es válido en @page: se fija el alto real del ticket en mm.
+              // El alto nunca es menor que el ancho para que el navegador no gire la hoja.
+              var altoMm = Math.ceil(document.body.getBoundingClientRect().height * 25.4 / 96) + 2;
+              altoMm = Math.max(altoMm, ${anchoMm + 1});
+              document.getElementById("tamano-papel").textContent =
+                "@page { margin: 0; size: ${anchoMm}mm " + altoMm + "mm; }";
               window.print();
               window.onafterprint = function() { window.close(); };
             }, 250);

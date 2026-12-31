@@ -47,6 +47,7 @@ import {
   type IdsEstaciones,
 } from "@/lib/estaciones";
 import { cuentasDeMesa, liberarMesa, mantenerOcupadaTrasCobro, prepararMesas } from "@/lib/mesas";
+import { useTiempoReal } from "@/lib/tiempo-real";
 import { AvancePreparacion } from "@/components/comandas/avance-preparacion";
 import { imprimirTicketTermico, type AnchoTicket, type TicketData } from "@/lib/ticket";
 
@@ -55,6 +56,8 @@ type Producto = Database["public"]["Tables"]["productos"]["Row"];
 type Variante = Database["public"]["Tables"]["producto_variantes"]["Row"];
 type Comanda = Database["public"]["Tables"]["comandas"]["Row"];
 type ComandaItem = Database["public"]["Tables"]["comanda_items"]["Row"];
+
+const TABLAS_EN_VIVO = ["comanda_items", "comandas", "mesas"] as const;
 
 interface ItemDraft {
   producto: Producto;
@@ -225,89 +228,121 @@ export default function ComandasPage() {
 
   useEffect(() => {
     fetchData();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [negocio?.id]);
 
+  // Mientras esta pantalla guarda o cobra, la sincronización no debe tocar la cuenta abierta
+  const ocupada =
+    enviandoCocina || cerrandoComanda || cargandoComanda || !!actualizandoItemId || !!ticketPagado;
+  const ocupadaRef = useRef(false);
+  const cambiosRef = useRef(0);
+  useEffect(() => {
+    ocupadaRef.current = ocupada;
+    cambiosRef.current++;
+  }, [ocupada, comandaActiva?.id, mesaSeleccionada?.id]);
+
+  // Pone al día las mesas y la cuenta abierta con lo hecho desde otros equipos. No toca el borrador.
+  const sincronizar = async () => {
     if (!negocio?.id) return;
     const supabase = createClient();
+    const activa = comandaActivaRef.current;
+    const mesa = mesaSeleccionadaRef.current;
+    const cambios = cambiosRef.current;
+    const conCuenta = !ocupadaRef.current && !!(activa || mesa);
 
-    // Suscripción Realtime a cambios en productos de comanda para este negocio
-    const itemsChannel = supabase
-      .channel(`comandas-items-live-${negocio.id}`)
-      .on(
-        "postgres_changes",
-        {
-          event: "*",
-          schema: "public",
-          table: "comanda_items",
-          filter: `negocio_id=eq.${negocio.id}`,
-        },
-        (payload) => {
-          const activeCom = comandaActivaRef.current;
+    const abiertas = supabase
+      .from("comandas")
+      .select("*")
+      .eq("negocio_id", negocio.id)
+      .eq("estado", "abierta")
+      .order("created_at", { ascending: true });
+    const [mesasRes, comsRes] = await Promise.all([
+      supabase.from("mesas").select("*").eq("negocio_id", negocio.id),
+      !conCuenta ? null : mesa ? abiertas.eq("mesa_id", mesa.id) : abiertas.eq("id", activa!.id),
+    ]);
+    if (mesasRes.error) throw mesasRes.error;
+    setMesas(prepararMesas(mesasRes.data));
+    if (!comsRes) return;
+    if (comsRes.error) throw comsRes.error;
 
-          if (payload.eventType === "UPDATE") {
-            const updated = payload.new as ComandaItem;
-            // Si el ítem pertenece a la comanda activa actual
-            if (activeCom && updated.comanda_id === activeCom.id) {
-              setItemsEnviados((prev) =>
-                prev.map((item) => (item.id === updated.id ? updated : item))
-              );
-            }
+    const coms = comsRes.data;
+    let its: ComandaItem[] = [];
+    if (coms.length > 0) {
+      const { data, error } = await supabase
+        .from("comanda_items")
+        .select("*")
+        .in("comanda_id", coms.map((c) => c.id))
+        .order("created_at", { ascending: true });
+      if (error) throw error;
+      its = data;
+    }
+    // Si algo cambió aquí mientras se consultaba, esta respuesta ya es vieja
+    if (ocupadaRef.current || cambios !== cambiosRef.current) return;
 
-            // Notificación al garzón si un plato pasa a 'listo'
-            if (updated.estado === "listo") {
-              if (!itemsNotificadosRef.current.has(updated.id)) {
-                itemsNotificadosRef.current.add(updated.id);
-                reproducirChimeListo();
-                const mesaTxt =
-                  activeCom && updated.comanda_id === activeCom.id
-                    ? `Mesa #${mesaSeleccionadaRef.current?.numero || "activa"}`
-                    : `Pedido de ${NOMBRE_ESTACION[estacionDe(updated.estacion_id, idsEstacionesRef.current)]}`;
-                toast.success(`🛎️ ¡Listo!: ${updated.nombre}`, {
-                  description: `${mesaTxt} está listo para ser servido`,
-                  duration: 6000,
-                });
-              }
-            } else if (updated.estado !== "listo") {
-              itemsNotificadosRef.current.delete(updated.id);
-            }
-          } else if (payload.eventType === "INSERT") {
-            const inserted = payload.new as ComandaItem;
-            if (activeCom && inserted.comanda_id === activeCom.id) {
-              setItemsEnviados((prev) => {
-                if (prev.some((it) => it.id === inserted.id)) return prev;
-                return [...prev, inserted];
-              });
-            }
-          } else if (payload.eventType === "DELETE") {
-            const deleted = payload.old as { id: string };
-            if (deleted?.id && activeCom) {
-              setItemsEnviados((prev) => prev.filter((it) => it.id !== deleted.id));
-            }
-          }
+    const conProductos = coms.filter((c) =>
+      its.some((i) => i.comanda_id === c.id && i.estado !== "cancelado")
+    );
+    const siguiente = coms.find((c) => c.id === activa?.id) ?? conProductos[0] ?? coms[0] ?? null;
+    if (activa && siguiente?.id !== activa.id) {
+      setCerrarModalOpen(false);
+      setPrecuentaModalOpen(false);
+      toast.info("La cuenta que estabas viendo se cerró desde otro equipo");
+    }
+    if (activa?.id !== siguiente?.id) setComandaActiva(siguiente);
+    setItemsEnviados(its.filter((i) => i.comanda_id === siguiente?.id));
+    setCuentasMesa(conProductos.length);
+  };
+
+  useTiempoReal({
+    negocioId: negocio?.id,
+    tablas: TABLAS_EN_VIVO,
+    recargar: sincronizar,
+    alCambio: (tabla, cambio) => {
+      if (tabla !== "comanda_items") return;
+    const activeCom = comandaActivaRef.current;
+
+    if (cambio.eventType === "UPDATE") {
+      const updated = cambio.new as ComandaItem;
+      // Si el ítem pertenece a la comanda activa actual
+      if (activeCom && updated.comanda_id === activeCom.id) {
+        setItemsEnviados((prev) =>
+          prev.map((item) => (item.id === updated.id ? updated : item))
+        );
+      }
+
+      // Notificación al garzón si un plato pasa a 'listo'
+      if (updated.estado === "listo") {
+        if (!itemsNotificadosRef.current.has(updated.id)) {
+          itemsNotificadosRef.current.add(updated.id);
+          reproducirChimeListo();
+          const mesaTxt =
+            activeCom && updated.comanda_id === activeCom.id
+              ? `Mesa #${mesaSeleccionadaRef.current?.numero || "activa"}`
+              : `Pedido de ${NOMBRE_ESTACION[estacionDe(updated.estacion_id, idsEstacionesRef.current)]}`;
+          toast.success(`🛎️ ¡Listo!: ${updated.nombre}`, {
+            description: `${mesaTxt} está listo para ser servido`,
+            duration: 6000,
+          });
         }
-      )
-      .on(
-        "postgres_changes",
-        {
-          event: "*",
-          schema: "public",
-          table: "mesas",
-          filter: `negocio_id=eq.${negocio.id}`,
-        },
-        (payload) => {
-          if (payload.eventType === "UPDATE") {
-            const updatedMesa = payload.new as Mesa;
-            setMesas((prev) =>
-              prepararMesas(prev.map((m) => (m.id === updatedMesa.id ? updatedMesa : m)))
-            );
-          }
-        }
-      )
-      .subscribe();
-
-    return () => {
-      supabase.removeChannel(itemsChannel);
-    };
-  }, [negocio?.id]);
+      } else if (updated.estado !== "listo") {
+        itemsNotificadosRef.current.delete(updated.id);
+      }
+    } else if (cambio.eventType === "INSERT") {
+      const inserted = cambio.new as ComandaItem;
+      if (activeCom && inserted.comanda_id === activeCom.id) {
+        setItemsEnviados((prev) => {
+          if (prev.some((it) => it.id === inserted.id)) return prev;
+          return [...prev, inserted];
+        });
+      }
+    } else if (cambio.eventType === "DELETE") {
+      const deleted = cambio.old as { id: string };
+      if (deleted?.id && activeCom) {
+        setItemsEnviados((prev) => prev.filter((it) => it.id !== deleted.id));
+      }
+    }
+    },
+  });
 
   // Carga la cuenta abierta de la mesa. Si hay varias, la más antigua: se cobran de a una.
   const seleccionarMesa = async (mesa: Mesa): Promise<ComandaItem[]> => {
@@ -513,10 +548,14 @@ export default function ComandasPage() {
 
         // Si es mesa, marcar la mesa como ocupada
         if (mesaSeleccionada?.id) {
-          await supabase
+          // Sin esperar la respuesta, para que el pedido salga antes a cocina
+          supabase
             .from("mesas")
             .update({ estado: "ocupada" })
-            .eq("id", mesaSeleccionada.id);
+            .eq("id", mesaSeleccionada.id)
+            .then(({ error }) => {
+              if (error) console.warn("[Comandas] No se pudo marcar la mesa ocupada", error);
+            });
           setMesas((prev) =>
             prev.map((m) =>
               m.id === mesaSeleccionada.id ? { ...m, estado: "ocupada" } : m
